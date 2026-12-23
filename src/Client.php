@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace n5s\HttpCli;
 
 use Exception;
+use n5s\HttpCli\DocumentRoot\PathSegments;
+use n5s\HttpCli\DocumentRoot\StaticFiles;
+use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Response\Response;
 use n5s\HttpCli\Runtime\RequestSuperglobal;
 use RuntimeException;
 use stdClass;

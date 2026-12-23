@@ -22,7 +22,7 @@ composer require n5s/http-cli
 
 ```php
 use n5s\HttpCli\Client;
-use n5s\HttpCli\RequestOptions;
+use n5s\HttpCli\Request\RequestOptions;
 
 $client = new Client('/path/to/your/app');
 
@@ -72,7 +72,7 @@ Guzzle 7.10+ and 8.x are supported. With Guzzle 8, a failure that carries a resp
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
 use n5s\HttpCli\Client as CliClient;
-use n5s\HttpCli\Guzzle\CliHandler;
+use n5s\HttpCli\Bridge\Guzzle\CliHandler;
 
 $cliClient = new CliClient('/path/to/your/app');
 $handler = new CliHandler($cliClient);
@@ -95,7 +95,7 @@ composer require symfony/http-client
 ```
 
 ```php
-use n5s\HttpCli\Symfony\CliClient;
+use n5s\HttpCli\Bridge\Symfony\CliClient;
 use n5s\HttpCli\Client;
 
 $cliClient = new Client('/path/to/your/app');
@@ -114,7 +114,7 @@ composer require rmccue/requests
 
 ```php
 use WpOrg\Requests\Requests;
-use n5s\HttpCli\WordPress\Cli;
+use n5s\HttpCli\Bridge\WordPress\Cli;
 use n5s\HttpCli\Client;
 
 $cliClient = new Client('/path/to/your/app');
@@ -131,7 +131,7 @@ $response = Requests::get('/api/users');
 Build requests with a fluent API:
 
 ```php
-use n5s\HttpCli\RequestOptions;
+use n5s\HttpCli\Request\RequestOptions;
 
 $options = RequestOptions::create()
     // Body
@@ -217,7 +217,7 @@ By default, only PHP scripts are handled: a request for `/assets/app.css` runs `
 
 ```php
 use n5s\HttpCli\Client;
-use n5s\HttpCli\StaticFiles;
+use n5s\HttpCli\DocumentRoot\StaticFiles;
 
 $client = new Client(
     documentRoot: '/path/to/your/app/public',

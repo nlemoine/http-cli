@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
-use n5s\HttpCli\RequestOptions;
-use n5s\HttpCli\Response;
-use n5s\HttpCli\StaticFiles;
+use n5s\HttpCli\DocumentRoot\StaticFiles;
+use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Response\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
-use n5s\HttpCli\RequestOptions;
-use n5s\HttpCli\RequestOptionsBuilder;
+use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Request\RequestOptionsBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
