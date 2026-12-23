@@ -32,6 +32,10 @@ final class CliResponse implements ResponseInterface
      */
     private ?array $jsonData = null;
 
+    private bool $firstChunkStreamed = false;
+
+    private bool $contentStreamed = false;
+
     /**
      * @param array{url?: string, method?: string, user_data?: mixed} $requestOptions Request metadata for info array
      */
@@ -113,8 +117,39 @@ final class CliResponse implements ResponseInterface
 
     public function cancel(): void
     {
-        // CLI responses are already complete, nothing to cancel
+        // The script has already run: this only stops the stream
         $this->info['canceled'] = true;
+    }
+
+    /**
+     * Get the chunks that are left to stream, until the response is canceled.
+     *
+     * The position is kept from one call to the next: Symfony's decorators stop a first stream at the first chunk to
+     * read the status, then start another one to read the content. The last chunk always comes, as with Symfony.
+     *
+     * @internal
+     *
+     * @return \Generator<int, CliChunk>
+     */
+    public function chunks(): \Generator
+    {
+        $content = $this->response->getContent();
+
+        if (! $this->firstChunkStreamed && ! $this->isCanceled()) {
+            $this->firstChunkStreamed = true;
+
+            yield CliChunk::first();
+        }
+
+        if (! $this->contentStreamed && $content !== '' && ! $this->isCanceled()) {
+            $this->contentStreamed = true;
+
+            yield CliChunk::content($content);
+        }
+
+        if (! $this->isCanceled()) {
+            yield CliChunk::last(\strlen($content));
+        }
     }
 
     /**
@@ -157,6 +192,11 @@ final class CliResponse implements ResponseInterface
             // Add to info response_headers array (preserving original case)
             $info['response_headers'][] = $header;
         }
+    }
+
+    private function isCanceled(): bool
+    {
+        return ($this->info['canceled'] ?? false) === true;
     }
 
     /**

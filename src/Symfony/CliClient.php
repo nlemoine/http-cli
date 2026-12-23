@@ -6,7 +6,7 @@ namespace n5s\HttpCli\Symfony;
 
 use n5s\HttpCli\Client;
 use Symfony\Component\HttpClient\HttpClientTrait;
-use Symfony\Contracts\HttpClient\ChunkInterface;
+use Symfony\Component\HttpClient\Response\ResponseStream;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -83,104 +83,33 @@ final class CliClient implements HttpClientInterface
         }
     }
 
+    /**
+     * The responses are already complete: they come one after the other, and the timeout doesn't apply.
+     */
     public function stream(ResponseInterface|iterable $responses, ?float $timeout = null): ResponseStreamInterface
     {
-        // Convert single response to iterable
         if ($responses instanceof ResponseInterface) {
             $responses = [$responses];
         }
 
-        // For CLI responses, they're already complete, so we create a simple stream
-        // that yields each response as a chunk (timeout is ignored since responses are complete)
-        return new class($responses) implements ResponseStreamInterface {
-            /**
-             * @var list<ResponseInterface>
-             */
-            private array $responseArray;
-
-            private int $position = 0;
-
-            /**
-             * @param iterable<ResponseInterface> $responses
-             */
-            public function __construct(
-                iterable $responses
-            ) {
-                // Read by position: the caller's keys may be strings, have holes or, with a generator, repeat
-                $this->responseArray = iterator_to_array($responses, false);
+        // Each response comes once, and the caller's keys don't matter: they may be strings, have holes or, with a
+        // generator, repeat
+        $uniqueResponses = [];
+        foreach ($responses as $response) {
+            if (! $response instanceof CliResponse) {
+                throw new \TypeError(sprintf('"%s()" expects responses created by "%s", %s given.', __METHOD__, self::class, get_debug_type($response)));
             }
 
-            public function key(): ResponseInterface
-            {
-                return $this->responseArray[$this->position];
+            $uniqueResponses[spl_object_id($response)] = $response;
+        }
+
+        return new ResponseStream((static function () use ($uniqueResponses): \Generator {
+            foreach ($uniqueResponses as $response) {
+                foreach ($response->chunks() as $chunk) {
+                    yield $response => $chunk;
+                }
             }
-
-            public function current(): ChunkInterface
-            {
-                $response = $this->responseArray[$this->position];
-
-                // Return a simple chunk that represents the complete response
-                return new class($response) implements ChunkInterface {
-                    public function __construct(
-                        private readonly ResponseInterface $response
-                    ) {
-                    }
-
-                    public function isTimeout(): bool
-                    {
-                        return false;
-                    }
-
-                    public function isFirst(): bool
-                    {
-                        return true;
-                    }
-
-                    public function isLast(): bool
-                    {
-                        return true;
-                    }
-
-                    /**
-                     * @return array{0?: int, 1?: string}
-                     */
-                    public function getInformationalStatus(): array
-                    {
-                        return [];
-                    }
-
-                    public function getContent(): string
-                    {
-                        return $this->response->getContent(false);
-                    }
-
-                    public function getOffset(): int
-                    {
-                        return 0;
-                    }
-
-                    public function getError(): ?string
-                    {
-                        return null;
-                    }
-                };
-            }
-
-            public function next(): void
-            {
-                $this->position++;
-            }
-
-            public function rewind(): void
-            {
-                $this->position = 0;
-            }
-
-            public function valid(): bool
-            {
-                return isset($this->responseArray[$this->position]);
-            }
-        };
+        })());
     }
 
     /**
