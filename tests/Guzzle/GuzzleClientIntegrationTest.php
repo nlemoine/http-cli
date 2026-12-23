@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests\Guzzle;
 
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\RequestOptions;
 use n5s\HttpCli\Client;
@@ -47,6 +48,13 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
                     http_response_code(404);
                     echo "not found";
                     break;
+                case "/late-error":
+                    register_shutdown_function(function (): void {
+                        header("X-Late: yes");
+                        eval("break;");
+                    });
+                    echo "body";
+                    break;
                 default:
                     echo "path " . $path;
             }
@@ -64,6 +72,18 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame('path /hello', (string) $response->getBody());
+    }
+
+    public function testFatalErrorInAShutdownFunctionThrowsAServerException(): void
+    {
+        try {
+            $this->client->get('/late-error');
+            $this->fail('The 500 response did not throw');
+        } catch (ServerException $e) {
+            $this->assertSame(500, $e->getResponse()->getStatusCode());
+            $this->assertSame('yes', $e->getResponse()->getHeaderLine('X-Late'));
+            $this->assertStringStartsWith('body', (string) $e->getResponse()->getBody());
+        }
     }
 
     public function testPostJsonRequest(): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use n5s\HttpCli\Runtime\HeaderHandler;
 use n5s\HttpCli\Runtime\InputStream;
 use n5s\HttpCli\Runtime\RequestSuperglobal;
+use n5s\HttpCli\Runtime\ResponseMetadata;
 use n5s\HttpCli\Runtime\SessionHandler;
 use n5s\HttpCli\Runtime\UploadedFiles;
 
@@ -69,42 +70,18 @@ use n5s\HttpCli\Runtime\UploadedFiles;
     require_once __DIR__ . '/SessionHandler.php';
     session_set_save_handler(new SessionHandler($initialSession), false);
 
-    // Hand the status, headers and session back to the client at script end, through the metadata file rather than
-    // the output, so that nothing the script prints can change them
-    register_shutdown_function(function () use ($headerManager, $metadataFile): void {
-        // As PHP does under a web server, a fatal error turns a 200 into a 500, and the script's own shutdown functions
-        // see it. PHP leaves the 200 when display_errors is on. Not here: the CLI turns it on by default, and a script
-        // that died would look like a success.
-        $fatalErrors = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
-        $lastErrorType = error_get_last()['type'] ?? 0;
-
-        if (($lastErrorType & $fatalErrors) !== 0 && $headerManager->http_response_code() === 200) {
-            $headerManager->http_response_code(500);
-        }
-
-        // Capture final session state
-        $sessionData = [];
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $sessionData = $_SESSION ?? [];
-        }
-
-        $metadata = [
-            'status' => $headerManager->http_response_code(),
-            'headers' => $headerManager->getResponseHeaders(),
-            'session' => $sessionData,
-        ];
-
-        // Silenced: a warning would end up in the response body. The client falls back to defaults if the file is empty.
-        @file_put_contents($metadataFile, serialize($metadata));
-    });
+    require_once __DIR__ . '/LastDestructor.php';
+    require_once __DIR__ . '/ResponseMetadata.php';
+    // Registered before any shutdown function of the script
+    register_shutdown_function((new ResponseMetadata($headerManager, $metadataFile))->handBack(...));
 
     // Hook into error handling for better error responses
     set_exception_handler(function (Throwable $exception) use ($headerManager): void {
         // Set appropriate error status code
-        $headerManager->http_response_code(500);
+        $headerManager->sendFatalErrorStatus();
         $headerManager->header('Content-Type: text/plain');
 
-        // Output error details (the shutdown function hands the status and headers back to the client)
+        // Output error details (ResponseMetadata hands the status and headers back to the client)
         echo sprintf(
             "Uncaught %s: %s in %s on line %d\n",
             $exception::class,

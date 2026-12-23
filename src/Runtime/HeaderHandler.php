@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Runtime;
 
+use Closure;
 use RuntimeException;
 use Stringable;
 
@@ -95,6 +96,15 @@ final class HeaderHandler implements Stringable
     private array $headers = [];
 
     private int $responseCode = 200;
+
+    /**
+     * A fatal error sets a whole status line. PHP sends it whatever error status http_response_code() is given later,
+     * and only header() replaces it. With 200, php-cgi sends a 200 and the built-in server a 500: a 500 here, so that a
+     * script that died doesn't look like a success.
+     */
+    private bool $hasFatalErrorStatus = false;
+
+    private ?Closure $onChange = null;
 
     /**
      * Turned off for good by the first Content-Type the script sets: removing it doesn't bring the default one back.
@@ -231,13 +241,14 @@ final class HeaderHandler implements Stringable
         }
 
         if (preg_match('/^HTTP\/[0-9]\.[0-9]\s+([0-9]+)\s*(.*)?$/i', $header, $matches)) {
-            $this->responseCode = (int) $matches[1];
+            $this->setStatus((int) $matches[1]);
+            $this->changed();
 
             return;
         }
 
-        if (stripos($header, 'Location:') === 0 && $this->responseCode === 200) {
-            $this->responseCode = 302;
+        if (stripos($header, 'Location:') === 0 && ($this->responseCode === 200 || $this->hasFatalErrorStatus)) {
+            $this->setStatus(302);
         }
 
         $colonPos = strpos($header, ':');
@@ -274,8 +285,10 @@ final class HeaderHandler implements Stringable
         $this->headers[] = $name . ': ' . $value;
 
         if ($http_response_code > 0) {
-            $this->responseCode = $http_response_code;
+            $this->setStatus($http_response_code);
         }
+
+        $this->changed();
     }
 
     /**
@@ -306,6 +319,8 @@ final class HeaderHandler implements Stringable
                 return strcasecmp($headerName, $name) !== 0;
             }));
         }
+
+        $this->changed();
     }
 
     /**
@@ -347,7 +362,7 @@ final class HeaderHandler implements Stringable
         // Read at the end of the script, which may change it: Symfony empties it for a response without a body
         $contentType = (string) ini_get('default_mimetype');
 
-        if (! $this->sendDefaultContentType || $contentType === '' || $this->responseCode === 304) {
+        if (! $this->sendDefaultContentType || $contentType === '' || $this->getResponseStatus() === 304) {
             return $this->headers;
         }
 
@@ -382,8 +397,42 @@ final class HeaderHandler implements Stringable
 
         $previous = $this->responseCode;
         $this->responseCode = $response_code;
+        $this->changed();
 
         return $previous;
+    }
+
+    /**
+     * Get the status the response is sent with, which http_response_code() doesn't return after a fatal error if the
+     * script changed it.
+     *
+     * @internal
+     */
+    public function getResponseStatus(): int
+    {
+        return $this->hasFatalErrorStatus ? 500 : $this->responseCode;
+    }
+
+    /**
+     * Send the status of a fatal error.
+     *
+     * @internal
+     */
+    public function sendFatalErrorStatus(): void
+    {
+        $this->responseCode = 500;
+        $this->hasFatalErrorStatus = true;
+        $this->changed();
+    }
+
+    /**
+     * Call a function each time the status or the headers change.
+     *
+     * @internal
+     */
+    public function onChange(Closure $callback): void
+    {
+        $this->onChange = $callback;
     }
 
     /**
@@ -392,6 +441,22 @@ final class HeaderHandler implements Stringable
     public static function getReasonPhrase(int $statusCode): string
     {
         return self::HTTP_STATUS_CODES[$statusCode] ?? 'Unknown';
+    }
+
+    /**
+     * Set the status as header() does.
+     */
+    private function setStatus(int $status): void
+    {
+        $this->responseCode = $status;
+        $this->hasFatalErrorStatus = false;
+    }
+
+    private function changed(): void
+    {
+        if ($this->onChange !== null) {
+            ($this->onChange)();
+        }
     }
 
     private function initializeOutputHandling(): void

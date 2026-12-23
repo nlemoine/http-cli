@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Tests;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\GlobalsHandler;
 use n5s\HttpCli\RequestOptions;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
@@ -289,6 +290,50 @@ class ClientHelperMethodsTest extends AbstractHttpCliTestCase
         // Should still produce valid globals without a handler
         $this->assertArrayHasKey('_SERVER', $globals);
         $this->assertArrayHasKey('_ENV', $globals);
+    }
+
+    /**
+     * The script can write anything to the metadata file.
+     *
+     * @param array<string, mixed> $changes
+     */
+    #[DataProvider('invalidMetadataProvider')]
+    public function testInvalidMetadataIsNeverASuccess(array $changes): void
+    {
+        $metadataFile = $this->tempDir . '/metadata';
+        file_put_contents($metadataFile, serialize([
+            'status' => 200,
+            'headers' => ['X-Custom: value'],
+            'session' => 'a:0:{}',
+            'complete' => true,
+            ...$changes,
+        ]));
+
+        $method = (new ReflectionClass($this->client))->getMethod('readMetadata');
+
+        $this->assertSame([500, [], []], $method->invoke($this->client, $metadataFile, 0));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function invalidMetadataProvider(): iterable
+    {
+        yield 'status that is not an integer' => [[
+            'status' => '200',
+        ]];
+        yield 'headers that are not an array' => [[
+            'headers' => 'X-Custom: value',
+        ]];
+        yield 'session that is not serialized' => [[
+            'session' => [],
+        ]];
+        yield 'end of the script that is not a boolean' => [[
+            'complete' => 1,
+        ]];
+        yield 'missing value' => [[
+            'complete' => null,
+        ]];
     }
 
     // Test custom PHP executable
