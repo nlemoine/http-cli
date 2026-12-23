@@ -23,6 +23,8 @@ final class Client
         'headers_list',
         'headers_sent',
         'http_response_code',
+        'setcookie',
+        'setrawcookie',
         'php_sapi_name',
         'is_uploaded_file',
         'move_uploaded_file',

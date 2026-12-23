@@ -246,6 +246,19 @@ class CliTest extends AbstractHttpCliTestCase
         $this->assertStringContainsString('"user":"john"', $response);
     }
 
+    public function testCookiesOfTheScriptAreInTheResponse(): void
+    {
+        $this->createTestFile('login', '<?php setcookie("user", "john", time() + 3600, "/"); setcookie("theme", "dark"); session_name("app"); session_id("chosen"); session_start();');
+
+        $response = Requests::get('http://localhost/login.php', [], [
+            'transport' => $this->createTransport('login.php'),
+        ]);
+
+        $this->assertSame(['user', 'theme', 'app'], array_keys(iterator_to_array($response->cookies->getIterator())));
+        $this->assertSame('john', (string) $response->cookies['user']);
+        $this->assertSame('chosen', (string) $response->cookies['app']);
+    }
+
     public function testCookiesJar(): void
     {
         $this->createTestFile('cookies', '<?php echo json_encode($_COOKIE);');
