@@ -499,12 +499,19 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
 
     public function testMetadataFileIsRemovedAfterTheRequest(): void
     {
-        $this->createTestFile('index', '<?php echo "index";');
-        $pattern = sys_get_temp_dir() . '/http_cli_metadata_*';
-        $before = glob($pattern);
+        // Other processes write their own metadata files in the same folder: look for the one of this request
+        $marker = uniqid('request-', true);
+        $this->createTestFile('index', "<?php header('X-Marker: {$marker}');");
 
-        (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/index.php');
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/index.php');
 
-        $this->assertSame($before, glob($pattern));
+        $this->assertContains("X-Marker: {$marker}", $response->getHeaders());
+
+        $remaining = array_filter(
+            glob(sys_get_temp_dir() . '/http_cli_metadata_*') ?: [],
+            // Another process may remove its file in the meantime
+            static fn (string $file): bool => str_contains((string) @file_get_contents($file), $marker),
+        );
+        $this->assertSame([], $remaining);
     }
 }
