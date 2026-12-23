@@ -292,6 +292,33 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertArrayHasKey('location', $headers);
     }
 
+    // User Data Tests
+    public function testUserDataIsAvailableThroughGetInfo(): void
+    {
+        $this->createTestFile('index', '<?php echo "OK";');
+        $client = $this->createClient('index.php');
+        $userData = new \stdClass();
+
+        $response = $client->request('GET', 'http://localhost/index.php', [
+            'user_data' => $userData,
+        ]);
+
+        $this->assertSame($userData, $response->getInfo('user_data'));
+        $this->assertSame($userData, $response->getInfo()['user_data']);
+    }
+
+    public function testUserDataFromDefaultOptionsIsAvailableThroughGetInfo(): void
+    {
+        $this->createTestFile('index', '<?php echo "OK";');
+        $client = $this->createClient('index.php')->withOptions([
+            'user_data' => 'default',
+        ]);
+
+        $response = $client->request('GET', 'http://localhost/index.php');
+
+        $this->assertSame('default', $response->getInfo('user_data'));
+    }
+
     // Timeout Tests
     public function testTimeoutOption(): void
     {

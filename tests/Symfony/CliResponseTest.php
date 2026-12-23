@@ -442,6 +442,14 @@ class CliResponseTest extends TestCase
         $this->assertSame(['a:b:c'], $headers['x-url']);
     }
 
+    public function testGetInfoUserDataIsNullWhenNotSet(): void
+    {
+        $response = new CliResponse($this->createHttpCliResponse(200), []);
+
+        $this->assertNull($response->getInfo('user_data'));
+        $this->assertArrayHasKey('user_data', $response->getInfo());
+    }
+
     private function createStubProcess(): Process
     {
         $process = $this->createStub(Process::class);
