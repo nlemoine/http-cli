@@ -251,6 +251,7 @@ final class MyGlobalsHandler implements GlobalsHandler
 | `json` | ✅ |
 | `auth_basic` | ✅ |
 | `auth_bearer` | ✅ |
+| `user_data` | ✅ |
 | `max_redirects` | ✅ |
 | `verify_peer` | ❌ ignored |
 | `verify_host` | ❌ ignored |

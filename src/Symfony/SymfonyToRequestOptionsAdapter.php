@@ -47,7 +47,7 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
         'cafile' => false, // No network connection, SSL not applicable
         'proxy' => false, // No network connection, proxy not applicable
         'max_redirects' => true,
-        'user_data' => false, // Ignored - not applicable to our use case
+        'user_data' => false, // Not sent to the script - CliResponse returns it through getInfo()
         'http_version' => false, // Ignored - handled by transport
         'base_uri' => false, // Ignored - URL should be absolute
         'buffer' => false, // Ignored - always buffer in CLI context

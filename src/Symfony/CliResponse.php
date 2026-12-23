@@ -33,7 +33,7 @@ final class CliResponse implements ResponseInterface
     private ?array $jsonData = null;
 
     /**
-     * @param array{url?: string, method?: string} $requestOptions Request metadata for info array
+     * @param array{url?: string, method?: string, user_data?: mixed} $requestOptions Request metadata for info array
      */
     public function __construct(
         private readonly HttpCliResponse $response,
@@ -47,6 +47,7 @@ final class CliResponse implements ResponseInterface
             'total_time' => 0,
             'redirect_count' => 0,
             'redirect_url' => null,
+            'user_data' => $requestOptions['user_data'] ?? null,
             'debug' => '',
             'response_headers' => [],
         ];
