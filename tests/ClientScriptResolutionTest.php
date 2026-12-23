@@ -97,6 +97,27 @@ final class ClientScriptResolutionTest extends AbstractHttpCliTestCase
         $this->assertNotFound($response);
     }
 
+    public function testDirectoryReplacedByASymlinkLeavingTheDocumentRootReturns404(): void
+    {
+        $this->createDirectory('admin');
+        file_put_contents($this->testDocumentRoot . '/admin/run.php', '<?php echo "inside";');
+        mkdir($this->tempDir . '/private');
+        file_put_contents($this->tempDir . '/private/run.php', '<?php echo "outside";');
+
+        $client = new Client($this->testDocumentRoot);
+
+        // "admin" is resolved a first time, while it is a directory. A 404 starts no process and removes no temporary
+        // file, so nothing empties the realpath cache of PHP on the way.
+        $this->assertNotFound($client->request('GET', 'http://localhost/admin/missing.php'));
+
+        $this->replaceWithSymlinkInAnotherProcess($this->testDocumentRoot . '/admin', $this->tempDir . '/private');
+
+        $response = $client->request('GET', 'http://localhost/admin/run.php');
+
+        $this->assertNotFound($response);
+        $this->assertFalse($response->getProcess()->isStarted());
+    }
+
     public function testSymlinkPointingInsideTheDocumentRootIsExecuted(): void
     {
         symlink($this->testDocumentRoot . '/index.php', $this->testDocumentRoot . '/alias.php');
