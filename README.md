@@ -252,7 +252,7 @@ final class MyGlobalsHandler implements GlobalsHandler
 | `auth_basic` | ✅ |
 | `auth_bearer` | ✅ |
 | `user_data` | ✅ |
-| `max_redirects` | ✅ |
+| `max_redirects` | ❌ ignored, redirects are not followed |
 | `verify_peer` | ❌ ignored |
 | `verify_host` | ❌ ignored |
 | `cafile` | ❌ ignored |
