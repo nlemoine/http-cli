@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests;
 
 use PHPUnit\Framework\TestCase;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
+use Symfony\Component\Process\Process;
 
 /**
  * Abstract base class for HTTP CLI Client tests that need temporary file fixtures.
@@ -82,6 +83,17 @@ abstract class AbstractHttpCliTestCase extends TestCase
         }
 
         return $fullPath;
+    }
+
+    /**
+     * Replace a file or a directory with a symbolic link, as another program would while the client lives.
+     *
+     * Done in another process on purpose: rename() and unlink() empty the realpath cache of the process that calls
+     * them, and the tests that use this are about what the client does when nothing emptied it.
+     */
+    protected function replaceWithSymlinkInAnotherProcess(string $path, string $target): void
+    {
+        (new Process([PHP_BINARY, '-r', 'rename($argv[1], $argv[1] . ".replaced"); symlink($argv[2], $argv[1]);', $path, $target]))->mustRun();
     }
 
     /**

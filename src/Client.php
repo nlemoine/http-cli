@@ -255,6 +255,11 @@ final class Client
      */
     private function resolveScript(string $file): ?array
     {
+        // realpath() answers from a cache that PHP keeps for realpath_cache_ttl seconds. A directory replaced by a
+        // symbolic link since the last request would still look like a directory: the path would be checked as it
+        // was, then opened as it is.
+        clearstatcache(true);
+
         $documentRootRealPath = realpath($this->documentRoot);
 
         if ($documentRootRealPath === false || ! is_dir($documentRootRealPath)) {
