@@ -4,23 +4,19 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests;
 
-use Exception;
 use n5s\HttpCli\Client;
+use n5s\HttpCli\RequestOptions;
 use n5s\HttpCli\RequestOptionsBuilder;
-use n5s\HttpCli\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 class ClientRequestTest extends AbstractHttpCliTestCase
 {
-    private string $testFile;
-
     protected function setUp(): void
     {
         parent::setUp();
 
-        // Create test PHP file
-        $this->testFile = $this->testDocumentRoot . '/index.php';
-        file_put_contents($this->testFile, '<?php echo "Hello World"; ?>');
+        // What a request for another script must not run
+        $this->createTestFile('index', '<?php echo "Hello World"; ?>');
     }
 
     // Request Method Tests with Different HTTP Methods
@@ -28,17 +24,13 @@ class ClientRequestTest extends AbstractHttpCliTestCase
     #[DataProvider('httpMethodProvider')]
     public function testRequestWithDifferentHttpMethods(string $method): void
     {
-        $client = new Client($this->testDocumentRoot);
+        // Sent back in a header, since the response to a HEAD request has no body
+        $this->createTestFile('method', '<?php header("X-Received-Method: " . $_SERVER["REQUEST_METHOD"]);');
 
-        // Note: This will actually execute the process, but with our test files
-        // In a real scenario, we'd want to mock the Process class
-        try {
-            $response = $client->request($method, 'http://localhost/index.php');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment without proper PHP setup
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot))->request($method, 'http://localhost/method.php');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertContains('X-Received-Method: ' . $method, $response->getHeaders());
     }
 
     public static function httpMethodProvider(): array
@@ -58,149 +50,124 @@ class ClientRequestTest extends AbstractHttpCliTestCase
 
     public function testRequestWithQueryParameters(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createUrlEchoFile('query');
 
-        try {
-            $response = $client->request('GET', 'http://localhost/index.php?param1=value1&param2=value2');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/query.php?param1=value1&param2=value2');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'uri' => '/query.php?param1=value1&param2=value2',
+            'query_string' => 'param1=value1&param2=value2',
+            'get' => [
+                'param1' => 'value1',
+                'param2' => 'value2',
+            ],
+        ], json_decode($response->getContent(), true));
     }
 
     public function testRequestWithFragment(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createUrlEchoFile('fragment');
 
-        try {
-            $response = $client->request('GET', 'http://localhost/index.php#section1');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/fragment.php?param=value#section1');
+
+        // A fragment is never sent to the server
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'uri' => '/fragment.php?param=value',
+            'query_string' => 'param=value',
+            'get' => [
+                'param' => 'value',
+            ],
+        ], json_decode($response->getContent(), true));
     }
 
     public function testRequestWithPort(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('port', '<?php echo json_encode([
+            "host" => $_SERVER["HTTP_HOST"],
+            "name" => $_SERVER["SERVER_NAME"],
+            // An integer for now, PHP gives a string
+            "port" => (int) $_SERVER["SERVER_PORT"],
+        ]);');
 
-        try {
-            $response = $client->request('GET', 'http://localhost:8080/index.php');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost:8080/port.php');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'host' => 'localhost:8080',
+            'name' => 'localhost',
+            'port' => 8080,
+        ], json_decode($response->getContent(), true));
     }
 
     // File Path Resolution Tests
 
     public function testRequestUpdatesFilePathForPhpExtension(): void
     {
-        // Create a specific PHP file
-        $customFile = $this->testDocumentRoot . '/custom.php';
-        file_put_contents($customFile, '<?php echo "Custom"; ?>');
+        $this->createTestFile('custom', '<?php echo json_encode([
+            "file" => basename(__FILE__),
+            "script_name" => $_SERVER["SCRIPT_NAME"],
+            "uri" => $_SERVER["REQUEST_URI"],
+        ]);');
 
-        $client = new Client($this->testDocumentRoot);
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/custom.php');
 
-        try {
-            $response = $client->request('GET', 'http://localhost/custom.php');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
-    }
-
-    public function testRequestWithNestedPhpFile(): void
-    {
-        // Create nested directory structure
-        $nestedDir = $this->testDocumentRoot . '/api';
-        mkdir($nestedDir, 0755, true);
-        $nestedFile = $nestedDir . '/endpoint.php';
-        file_put_contents($nestedFile, '<?php echo "API endpoint"; ?>');
-
-        $client = new Client($this->testDocumentRoot);
-
-        try {
-            $response = $client->request('GET', 'http://localhost/api/endpoint.php');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'file' => 'custom.php',
+            'script_name' => '/custom.php',
+            'uri' => '/custom.php',
+        ], json_decode($response->getContent(), true));
     }
 
     // Options Tests
 
-    public function testRequestWithCustomTimeout(): void
-    {
-        $client = new Client($this->testDocumentRoot);
-
-        try {
-            $options = (new RequestOptionsBuilder())->timeout(60)->build();
-            $response = $client->request('GET', 'http://localhost/index.php', $options);
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
-    }
-
-    public function testRequestWithNullTimeout(): void
-    {
-        $client = new Client($this->testDocumentRoot);
-
-        try {
-            // null timeout means no explicit timeout set
-            $response = $client->request('GET', 'http://localhost/index.php');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
-    }
-
     public function testRequestWithEmptyOptions(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('empty-options', '<?php echo json_encode([
+            "get" => $_GET,
+            "post" => $_POST,
+            "cookie" => $_COOKIE,
+            "files" => $_FILES,
+            "input" => file_get_contents("php://input"),
+            "content_type" => $_SERVER["CONTENT_TYPE"] ?? null,
+        ]);');
 
-        try {
-            // null options or omitted options means default
-            $response = $client->request('GET', 'http://localhost/index.php');
-            $this->assertInstanceOf(Response::class, $response);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/empty-options.php?from=url', RequestOptions::empty());
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'get' => [
+                'from' => 'url',
+            ],
+            'post' => [],
+            'cookie' => [],
+            'files' => [],
+            'input' => '',
+            'content_type' => null,
+        ], json_decode($response->getContent(), true));
     }
 
-    public function testRequestParsesHeadersFromOutput(): void
+    public function testRequestReturnsStatusAndHeadersOfTheScript(): void
     {
-        // Create a PHP file that outputs headers
-        $headerFile = $this->testDocumentRoot . '/headers.php';
-        $headerContent = '<?php
-        // Note: In real execution, this would use the header functions from bootstrap
-        echo "Content with headers";
-        // Headers would be captured by the bootstrap system
-        ?>';
-        file_put_contents($headerFile, $headerContent);
+        $this->createTestFile('headers', '<?php
+            http_response_code(201);
+            header("Content-Type: text/plain; charset=UTF-8");
+            header("X-Tag: one");
+            header("X-Tag: two", false);
+            echo "Content with headers";
+        ');
 
-        $client = new Client($this->testDocumentRoot);
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/headers.php');
 
-        try {
-            $response = $client->request('GET', 'http://localhost/headers.php');
-
-            $this->assertInstanceOf(Response::class, $response);
-            $this->assertIsInt($response->getStatusCode());
-            $this->assertIsArray($response->getHeaders());
-            $this->assertIsString($response->getContent());
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $this->assertSame(201, $response->getStatusCode());
+        $this->assertSame([
+            'Content-Type: text/plain; charset=UTF-8',
+            'X-Tag: one',
+            'X-Tag: two',
+        ], $response->getHeaders());
+        $this->assertSame('Content with headers', $response->getContent());
     }
 
     // Multipart / File Upload Tests
@@ -410,5 +377,17 @@ class ClientRequestTest extends AbstractHttpCliTestCase
             'moved' => false,
             'still_there' => true,
         ], json_decode($response->getContent(), true));
+    }
+
+    /**
+     * Create a script that prints what it received of the URL.
+     */
+    private function createUrlEchoFile(string $name): void
+    {
+        $this->createTestFile($name, '<?php echo json_encode([
+            "uri" => $_SERVER["REQUEST_URI"],
+            "query_string" => $_SERVER["QUERY_STRING"],
+            "get" => $_GET,
+        ]);');
     }
 }
