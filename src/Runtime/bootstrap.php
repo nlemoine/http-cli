@@ -90,7 +90,7 @@ use n5s\HttpCli\Runtime\UploadedFiles;
 
         $metadata = [
             'status' => $headerManager->http_response_code(),
-            'headers' => $headerManager->headers_list(),
+            'headers' => $headerManager->getResponseHeaders(),
             'session' => $sessionData,
         ];
 

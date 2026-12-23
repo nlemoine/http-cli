@@ -294,6 +294,17 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertArrayHasKey('location', $headers);
     }
 
+    public function testResponseWithoutContentTypeIsHtml(): void
+    {
+        $this->createTestFile('index', '<a href="/next">next</a>');
+        $client = $this->createClient();
+
+        $response = $client->request('GET', 'http://localhost/');
+
+        $this->assertStringStartsWith('text/html', $response->getHeaders()['content-type'][0]);
+        $this->assertStringStartsWith('text/html', $response->getInfo('content_type'));
+    }
+
     // User Data Tests
     public function testUserDataIsAvailableThroughGetInfo(): void
     {
