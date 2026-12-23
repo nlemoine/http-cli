@@ -374,6 +374,27 @@ class SymfonyToRequestOptionsAdapterTest extends TestCase
         ]);
     }
 
+    public function testUnknownOptionSetToNullIsIgnored(): void
+    {
+        $result = $this->adapter->transform([
+            'auth_ntlm' => null,
+            'completely_unknown_option' => null,
+            'timeout' => 15,
+        ]);
+
+        $this->assertSame(15.0, $result->timeout);
+    }
+
+    public function testNtlmCredentialsThrowException(): void
+    {
+        $this->expectException(UnsupportedFeatureException::class);
+        $this->expectExceptionMessage('auth_ntlm');
+
+        $this->adapter->transform([
+            'auth_ntlm' => 'user:password',
+        ]);
+    }
+
     // Complex Options Tests
     public function testTransformComplexOptions(): void
     {
