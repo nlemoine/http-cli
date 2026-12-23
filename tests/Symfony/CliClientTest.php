@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Tests\Symfony;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Symfony\CliClient;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\ServerException;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
@@ -438,6 +439,61 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertCount(2, $contents);
         $this->assertContains('Stream 1', $contents);
         $this->assertContains('Stream 2', $contents);
+    }
+
+    /**
+     * @param callable(ResponseInterface, ResponseInterface): iterable<ResponseInterface> $collect
+     */
+    #[DataProvider('streamKeysProvider')]
+    public function testStreamYieldsEveryResponseWhateverTheKeys(callable $collect): void
+    {
+        $this->createTestFile('index', '<?php echo $_GET["n"];');
+        $client = $this->createClient();
+
+        $first = $client->request('GET', 'http://localhost/index.php?n=1');
+        $second = $client->request('GET', 'http://localhost/index.php?n=2');
+
+        $responses = [];
+        $contents = [];
+        foreach ($client->stream($collect($first, $second)) as $response => $chunk) {
+            $responses[] = $response;
+            $contents[] = $chunk->getContent();
+        }
+
+        $this->assertSame([$first, $second], $responses);
+        $this->assertSame(['1', '2'], $contents);
+    }
+
+    /**
+     * @return iterable<string, array{callable(ResponseInterface, ResponseInterface): iterable<ResponseInterface>}>
+     */
+    public static function streamKeysProvider(): iterable
+    {
+        yield 'string keys' => [
+            static fn (ResponseInterface $a, ResponseInterface $b): array => [
+                'a' => $a,
+                'b' => $b,
+            ],
+        ];
+        yield 'list with holes' => [
+            static fn (ResponseInterface $a, ResponseInterface $b): array => [
+                3 => $a,
+                7 => $b,
+            ],
+        ];
+        yield 'iterator with string keys' => [
+            static fn (ResponseInterface $a, ResponseInterface $b): \Iterator => new \ArrayIterator([
+                'a' => $a,
+                'b' => $b,
+            ]),
+        ];
+        // "yield from" keeps the keys of each array, so both responses come with the key 0
+        yield 'generator that repeats a key' => [
+            static fn (ResponseInterface $a, ResponseInterface $b): \Generator => (static function () use ($a, $b): \Generator {
+                yield from [$a];
+                yield from [$b];
+            })(),
+        ];
     }
 
     public function testChunkProperties(): void
