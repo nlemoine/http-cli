@@ -51,12 +51,14 @@ Please report these:
 - **The executed script reaching into the calling process.** A way for the script's output to do more than produce a response, for example through the data the client reads back from the child process.
 - **Leaks between requests.** Session data, superglobals or uploaded files from one request showing up in another.
 - **Unsafe temporary files.** Uploaded file contents left behind on disk, or readable by other users.
+- **Serving a file that shouldn't be served.** With `StaticFiles` enabled, a request URL that returns a file outside the document root and the allowed roots, a hidden file, or a file whose extension isn't in the content type list (the source of a PHP script, for example).
 
 These aren't vulnerabilities:
 
 - **Anything the executed script does on its own.** It runs with your permissions on purpose. The functions the client disables are only replaced to emulate HTTP headers, not to restrict the script.
 - **Environment variables of the calling process.** The PHP process inherits them, like any process you start, so `getenv()` can read them. Only `$_SERVER`, `$_ENV` and the other superglobals are rebuilt from the request.
 - **Variables you choose to pass to the script**, with `InheritEnvGlobalsHandler` or your own `GlobalsHandler`.
+- **Files you choose to serve** with `StaticFiles`: the extensions you add to the content types, and the files of the directories you list in `allowedRoots`.
 - **Problems in Guzzle, Symfony HttpClient or WordPress Requests themselves.** Please report those to the project concerned.
 - **Problems that only affect versions that don't get fixes.**
 - **Differences from a real web server with no security impact.** Please open an ordinary issue instead.
