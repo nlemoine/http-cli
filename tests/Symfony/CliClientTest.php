@@ -11,6 +11,9 @@ use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\ServerException;
+use Symfony\Component\HttpClient\Retry\GenericRetryStrategy;
+use Symfony\Component\HttpClient\RetryableHttpClient;
+use Symfony\Contracts\HttpClient\ChunkInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -426,8 +429,7 @@ class CliClientTest extends AbstractHttpCliTestCase
             $chunks[] = $chunk->getContent();
         }
 
-        $this->assertCount(1, $chunks);
-        $this->assertEquals('Stream content', $chunks[0]);
+        $this->assertSame(['', 'Stream content', ''], $chunks);
     }
 
     public function testStreamMultipleResponses(): void
@@ -448,9 +450,7 @@ class CliClientTest extends AbstractHttpCliTestCase
             $contents[] = $chunk->getContent();
         }
 
-        $this->assertCount(2, $contents);
-        $this->assertContains('Stream 1', $contents);
-        $this->assertContains('Stream 2', $contents);
+        $this->assertSame(['', 'Stream 1', '', '', 'Stream 2', ''], $contents);
     }
 
     /**
@@ -468,12 +468,15 @@ class CliClientTest extends AbstractHttpCliTestCase
         $responses = [];
         $contents = [];
         foreach ($client->stream($collect($first, $second)) as $response => $chunk) {
-            $responses[] = $response;
-            $contents[] = $chunk->getContent();
+            if ($chunk->isLast()) {
+                $responses[] = $response;
+            } elseif (! $chunk->isFirst()) {
+                $contents[] = $chunk->getContent();
+            }
         }
 
-        $this->assertSame([$first, $second], $responses);
         $this->assertSame(['1', '2'], $contents);
+        $this->assertSame([$first, $second], $responses);
     }
 
     /**
@@ -508,22 +511,153 @@ class CliClientTest extends AbstractHttpCliTestCase
         ];
     }
 
-    public function testChunkProperties(): void
+    public function testStreamYieldsAFirstChunkTheContentThenALastChunk(): void
     {
-        $this->createTestFile('chunk', '<?php echo "Chunk test";');
-        $client = $this->createClient('chunk.php');
+        $client = $this->createClient();
+        $this->createTestFile('index', '<?php echo "body";');
 
-        $response = $client->request('GET', 'http://localhost/chunk.php');
-        $stream = $client->stream($response);
+        $chunks = [];
+        foreach ($client->stream($client->request('GET', 'http://localhost/')) as $chunk) {
+            $chunks[] = [$chunk->isFirst(), $chunk->isLast(), $chunk->getOffset(), $chunk->getContent()];
 
-        foreach ($stream as $chunk) {
             $this->assertFalse($chunk->isTimeout());
-            $this->assertTrue($chunk->isFirst());
-            $this->assertTrue($chunk->isLast());
-            $this->assertEquals(0, $chunk->getOffset());
             $this->assertNull($chunk->getError());
-            $this->assertEmpty($chunk->getInformationalStatus());
+            $this->assertNull($chunk->getInformationalStatus());
         }
+
+        $this->assertSame([
+            [true, false, 0, ''],
+            [false, false, 0, 'body'],
+            [false, true, 4, ''],
+        ], $chunks);
+    }
+
+    public function testStreamOfAnEmptyBodyHasNoContentChunk(): void
+    {
+        $this->createTestFile('index', '<?php');
+        $client = $this->createClient();
+
+        $this->assertSame(['first', 'last'], self::describeStream($client, $client->request('GET', 'http://localhost/')));
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('cancelProvider')]
+    public function testNoChunkFollowsACancel(callable $shouldCancel, array $expected): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $this->createClient();
+        $canceled = $client->request('GET', 'http://localhost/');
+        $other = $client->request('GET', 'http://localhost/');
+
+        $chunks = self::describeStream(
+            $client,
+            [$canceled, $other],
+            static function (ResponseInterface $response, ChunkInterface $chunk) use ($canceled, $shouldCancel): void {
+                if ($response === $canceled && $shouldCancel($chunk)) {
+                    $response->cancel();
+                }
+            }
+        );
+
+        // The other response is not affected
+        $this->assertSame([...$expected, 'first', 'content: body', 'last'], $chunks);
+    }
+
+    /**
+     * @return iterable<string, array{callable(ChunkInterface): bool, list<string>}>
+     */
+    public static function cancelProvider(): iterable
+    {
+        yield 'on the first chunk' => [
+            static fn (ChunkInterface $chunk): bool => $chunk->isFirst(),
+            ['first'],
+        ];
+        yield 'on the content' => [
+            static fn (ChunkInterface $chunk): bool => $chunk->getContent() !== '',
+            ['first', 'content: body'],
+        ];
+    }
+
+    public function testAResponseCanceledBeforeTheStreamYieldsNothing(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $this->createClient();
+        $response = $client->request('GET', 'http://localhost/');
+        $response->cancel();
+
+        $this->assertSame([], self::describeStream($client, $response));
+    }
+
+    public function testStreamResumesWhereThePreviousOneStopped(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $this->createClient();
+        $response = $client->request('GET', 'http://localhost/');
+
+        foreach ($client->stream($response) as $chunk) {
+            $this->assertTrue($chunk->isFirst());
+            break;
+        }
+
+        $this->assertSame(['content: body', 'last'], self::describeStream($client, $response));
+        $this->assertSame(['last'], self::describeStream($client, $response));
+        $this->assertSame('body', $response->getContent());
+    }
+
+    public function testStreamYieldsAResponseGivenTwiceOnlyOnce(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $this->createClient();
+        $response = $client->request('GET', 'http://localhost/');
+
+        $this->assertSame(['first', 'content: body', 'last'], self::describeStream($client, [$response, $response]));
+    }
+
+    public function testStreamRefusesWhatIsNotAResponseOfTheClient(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $this->createClient();
+        $response = $client->request('GET', 'http://localhost/');
+
+        $this->expectException(\TypeError::class);
+        $this->expectExceptionMessage('null given');
+
+        self::describeStream($client, [$response, null, $response]);
+    }
+
+    public function testResponsesCanBeReadThroughASymfonyDecorator(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = new RetryableHttpClient($this->createClient());
+
+        // The decorator reads the status from a first stream, then the content from a second one
+        $response = $client->request('GET', 'http://localhost/');
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('body', $response->getContent());
+
+        $this->assertSame(
+            ['first', 'content: body', 'last'],
+            self::describeStream($client, $client->request('GET', 'http://localhost/'))
+        );
+    }
+
+    public function testRetryableHttpClientRetries(): void
+    {
+        $this->createTestFile('index', '<?php
+            $file = __DIR__ . "/attempts";
+            file_put_contents($file, "x", FILE_APPEND);
+            $attempts = filesize($file);
+            http_response_code($attempts < 3 ? 503 : 200);
+            echo "attempt ", $attempts;
+        ');
+        $client = new RetryableHttpClient($this->createClient(), new GenericRetryStrategy(delayMs: 0));
+
+        $response = $client->request('GET', 'http://localhost/');
+
+        $this->assertSame('attempt 3', $response->getContent());
+        $this->assertSame(200, $response->getStatusCode());
     }
 
     public function testConstructorDefaultHeadersAreSent(): void
@@ -584,6 +718,33 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame(['6'], $response->getHeaders()['content-length']);
         $this->assertSame('', $response->getContent());
+    }
+
+    /**
+     * @param ResponseInterface|iterable<ResponseInterface> $responses
+     * @param (callable(ResponseInterface, ChunkInterface): void)|null $onChunk
+     * @return list<string>
+     */
+    private static function describeStream(HttpClientInterface $client, ResponseInterface|iterable $responses, ?callable $onChunk = null): array
+    {
+        $chunks = [];
+
+        // The usual way to read a stream: each chunk matches one branch only
+        foreach ($client->stream($responses) as $response => $chunk) {
+            if ($chunk->isFirst()) {
+                $chunks[] = 'first';
+            } elseif ($chunk->isLast()) {
+                $chunks[] = 'last';
+            } else {
+                $chunks[] = 'content: ' . $chunk->getContent();
+            }
+
+            if ($onChunk !== null) {
+                $onChunk($response, $chunk);
+            }
+        }
+
+        return $chunks;
     }
 
     private function createClient(string $file = 'index.php'): CliClient
