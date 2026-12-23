@@ -150,6 +150,18 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('application/json', $body['accept']);
     }
 
+    public function testHeaderNameMadeOfDigits(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode($_SERVER["HTTP_123"] ?? null);');
+
+        // Not '123' => 'x': Symfony expects "Name: value" when the key is an integer, with all its clients
+        $response = $this->createClient()->request('GET', 'http://localhost/', [
+            'headers' => ['123: x'],
+        ]);
+
+        $this->assertSame('x', json_decode($response->getContent(), true));
+    }
+
     public function testResponseHeaders(): void
     {
         $this->createTestFile('response_headers', '<?php

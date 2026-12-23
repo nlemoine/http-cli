@@ -181,6 +181,17 @@ class CliTest extends AbstractHttpCliTestCase
         $this->assertStringContainsString('"accept":"application\/json"', $response);
     }
 
+    public function testHeaderNameMadeOfDigits(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode($_SERVER["HTTP_123"] ?? null);');
+
+        $response = $this->createTransport()->request('http://localhost/', [
+            '123' => 'x',
+        ], [], $this->getDefaultOptions());
+
+        $this->assertStringEndsWith("\r\n\r\n\"x\"", $response);
+    }
+
     public function testResponseHeaders(): void
     {
         $this->createTestFile('response_headers', '<?php

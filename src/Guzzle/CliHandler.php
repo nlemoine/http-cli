@@ -337,7 +337,8 @@ class CliHandler
         $requestHeaders = $request->getHeaders();
         if (! empty($requestHeaders)) {
             $existingHeaders = $guzzleOptions[RequestOptions::HEADERS] ?? [];
-            $guzzleOptions[RequestOptions::HEADERS] = array_merge($existingHeaders, $requestHeaders);
+            // Not array_merge(): it renumbers integer keys, and PHP turns a name made of digits into one
+            $guzzleOptions[RequestOptions::HEADERS] = array_replace($existingHeaders, $requestHeaders);
         }
 
         // Add body from the request if present

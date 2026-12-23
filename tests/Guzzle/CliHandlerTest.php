@@ -131,6 +131,18 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         ], $body['nested']);
     }
 
+    public function testHeaderNameMadeOfDigits(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode($_SERVER["HTTP_123"] ?? null);');
+        $handler = $this->createHandler();
+
+        $response = ($handler)(new Request('GET', 'http://localhost/', [
+            '123' => 'x',
+        ]))->wait();
+
+        $this->assertSame('x', json_decode((string) $response->getBody(), true));
+    }
+
     public function testPutRequestAddsContentLengthHeader(): void
     {
         $this->createTestFile('headers', '<?php echo json_encode([
