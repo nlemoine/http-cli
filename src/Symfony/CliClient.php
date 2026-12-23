@@ -94,7 +94,7 @@ final class CliClient implements HttpClientInterface
         // that yields each response as a chunk (timeout is ignored since responses are complete)
         return new class($responses) implements ResponseStreamInterface {
             /**
-             * @var array<int, ResponseInterface>
+             * @var list<ResponseInterface>
              */
             private array $responseArray;
 
@@ -106,7 +106,8 @@ final class CliClient implements HttpClientInterface
             public function __construct(
                 iterable $responses
             ) {
-                $this->responseArray = is_array($responses) ? $responses : iterator_to_array($responses);
+                // Read by position: the caller's keys may be strings, have holes or, with a generator, repeat
+                $this->responseArray = iterator_to_array($responses, false);
             }
 
             public function key(): ResponseInterface
