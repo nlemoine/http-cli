@@ -143,7 +143,6 @@ final readonly class RequestOptions
         }
 
         // Note: basicAuth type is enforced by PHPDoc as array{0: string, 1: string}|null
-        // Headers are typed as array<string, string>, so keys are always strings
 
         // Redirects validation
         if ($this->maxRedirects !== null && $this->maxRedirects < 0) {

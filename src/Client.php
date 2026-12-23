@@ -495,7 +495,7 @@ final class Client
             // PHP turns a name made of digits into an integer key
             $key = strtoupper(str_replace('-', '_', (string) $key));
             if ($key === 'PROXY') {
-                // The same as PHP under a web server: this header never becomes HTTP_PROXY
+                // The same as PHP-FPM and "php -S": this header never becomes HTTP_PROXY
                 continue;
             }
             if (\in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH', 'CONTENT_MD5'], true)) {

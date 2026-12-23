@@ -143,6 +143,34 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertSame('x', json_decode((string) $response->getBody(), true));
     }
 
+    public function testResponseHeaderNameMadeOfDigits(): void
+    {
+        $this->createTestFile('index', '<?php header("123: x");');
+        $handler = $this->createHandler();
+
+        $response = ($handler)(new Request('GET', 'http://localhost/'), [
+            RequestOptions::DECODE_CONTENT => true,
+        ])->wait();
+
+        $this->assertSame(['x'], $response->getHeader('123'));
+    }
+
+    public function testHeaderOfTheRequestWinsOverTheOption(): void
+    {
+        $this->createTestFile('index', '<?php echo $_SERVER["HTTP_X_A"];');
+        $handler = $this->createHandler();
+
+        $response = ($handler)(new Request('GET', 'http://localhost/', [
+            'X-A' => 'request',
+        ]), [
+            RequestOptions::HEADERS => [
+                'X-A' => 'option',
+            ],
+        ])->wait();
+
+        $this->assertSame('request', (string) $response->getBody());
+    }
+
     public function testPutRequestAddsContentLengthHeader(): void
     {
         $this->createTestFile('headers', '<?php echo json_encode([
