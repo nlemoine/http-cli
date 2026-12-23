@@ -79,10 +79,11 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
         // Map Symfony options to RequestOptions
         foreach ($libraryOptions as $option => $value) {
             if (! $this->supportsOption($option)) {
-                if (! isset(self::SUPPORTED_OPTIONS[$option])) {
+                // Null asks for nothing: Symfony's decorators send "auth_ntlm" as null when they drop the credentials
+                if ($value !== null && ! isset(self::SUPPORTED_OPTIONS[$option])) {
                     throw new UnsupportedFeatureException($option, $this->getSourceLibrary());
                 }
-                // Option exists but is marked as unsupported (false) - ignore it
+                // Option is null, or exists but is marked as unsupported (false) - ignore it
                 continue;
             }
 
