@@ -332,6 +332,14 @@ class HeaderHandlerTest extends TestCase
             static fn (HeaderHandler $handler) => $handler->header('Content-Type: TEXT/plain'),
             ['Content-Type: TEXT/plain'],
         ];
+        yield 'uppercase charset parameter, compared as is by PHP' => [
+            static fn (HeaderHandler $handler) => $handler->header('Content-Type: text/plain; CHARSET=ISO-8859-1'),
+            ['Content-Type: text/plain; CHARSET=ISO-8859-1;charset=UTF-8'],
+        ];
+        yield 'text type in a parameter only' => [
+            static fn (HeaderHandler $handler) => $handler->header('Content-Type: application/json; profile=text/x'),
+            ['Content-Type: application/json; profile=text/x'],
+        ];
         yield 'removed after being set' => [
             static function (HeaderHandler $handler): void {
                 $handler->header('Content-Type: text/plain');

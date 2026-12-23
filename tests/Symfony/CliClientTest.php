@@ -296,7 +296,7 @@ class CliClientTest extends AbstractHttpCliTestCase
 
     public function testResponseWithoutContentTypeIsHtml(): void
     {
-        $this->createTestFile('index', '<a href="/next">next</a>');
+        $this->createTestFile('index', '<?php ini_set("default_mimetype", "text/html"); ?><a href="/next">next</a>');
         $client = $this->createClient();
 
         $response = $client->request('GET', 'http://localhost/');
