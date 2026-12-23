@@ -14,12 +14,12 @@ use InvalidArgumentException;
 final readonly class RequestOptions
 {
     /**
-     * @param array<string, string> $headers Request headers as name => value pairs
+     * @param array<string, string|list<string>> $headers Request headers as name => value pairs, or name => list of values when the name repeats
      * @param array<string, mixed> $query Query parameters
      * @param array<string, mixed> $formParams Form parameters for POST requests
      * @param list<MultipartPart> $multipart Multipart form data parts
      * @param array{0: string, 1: string}|null $basicAuth Basic auth as [username, password]
-     * @param array<string, string> $cookies Cookies as name => value pairs
+     * @param array<string, mixed> $cookies Cookies as name => value pairs, a value may be an array
      * @param array<string, mixed> $session Session data
      * @param array<string, mixed> $extras Extra library-specific options
      */
