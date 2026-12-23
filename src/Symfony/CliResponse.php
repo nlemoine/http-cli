@@ -6,9 +6,11 @@ namespace n5s\HttpCli\Symfony;
 
 use n5s\HttpCli\Response as HttpCliResponse;
 use Symfony\Component\HttpClient\Exception\ClientException;
+use Symfony\Component\HttpClient\Exception\InvalidArgumentException;
 use Symfony\Component\HttpClient\Exception\JsonException;
 use Symfony\Component\HttpClient\Exception\RedirectionException;
 use Symfony\Component\HttpClient\Exception\ServerException;
+use Symfony\Component\HttpClient\HttpClientTrait;
 use Symfony\Component\HttpClient\Response\StreamableInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
@@ -61,6 +63,8 @@ final class CliResponse implements ResponseInterface, StreamableInterface
         // Add headers to the headers array (lowercase keys with arrays of values)
         // Also populates info['response_headers'] as raw header strings
         $this->addResponseHeaders($this->response->getHeaders(), $this->info, $this->headers);
+
+        $this->info['redirect_url'] = $this->resolveRedirectUrl($this->info['url']);
     }
 
     public function getStatusCode(): int
@@ -214,6 +218,36 @@ final class CliResponse implements ResponseInterface, StreamableInterface
 
             // Add to info response_headers array (preserving original case)
             $info['response_headers'][] = $header;
+        }
+    }
+
+    private function resolveRedirectUrl(string $url): ?string
+    {
+        $statusCode = $this->getStatusCode();
+
+        if ($statusCode < 300 || $statusCode >= 400) {
+            return null;
+        }
+
+        // Keep the first Location like Symfony's clients, and ignore the empty ones like its curl client
+        $locations = array_filter($this->headers['location'] ?? [], static fn (string $location): bool => $location !== '');
+
+        if ($locations === []) {
+            return null;
+        }
+
+        $urlResolver = new class() {
+            use HttpClientTrait {
+                parseUrl as public;
+                resolveUrl as public;
+            }
+        };
+
+        try {
+            return implode('', $urlResolver::resolveUrl($urlResolver::parseUrl(reset($locations)), $urlResolver::parseUrl($url)));
+        } catch (InvalidArgumentException) {
+            // Like Symfony's transports, ignore the locations that are not valid URLs
+            return null;
         }
     }
 
