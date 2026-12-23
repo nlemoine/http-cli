@@ -690,7 +690,7 @@ class CliTest extends AbstractHttpCliTestCase
 
     public function testHeadersAndInfoArePopulated(): void
     {
-        $this->createTestFile('index', '<?php header("Content-Type: text/plain"); echo "Content here";');
+        $this->createTestFile('index', '<?php ini_set("default_charset", "UTF-8"); header("Content-Type: text/plain"); echo "Content here";');
         $transport = $this->createTransport('index.php');
 
         $options = $this->getDefaultOptions();
@@ -967,7 +967,11 @@ class CliTest extends AbstractHttpCliTestCase
     // Content type in info
     public function testInfoContentTypeIsTheDefaultOneOfPhpWhenNotSet(): void
     {
-        $this->createTestFile('noheader', '<?php echo "No content type";');
+        $this->createTestFile('noheader', '<?php
+            ini_set("default_mimetype", "text/html");
+            ini_set("default_charset", "UTF-8");
+            echo "No content type";
+        ');
         $transport = $this->createTransport('noheader.php');
 
         $transport->request('http://localhost/noheader.php', [], [], $this->getDefaultOptions());

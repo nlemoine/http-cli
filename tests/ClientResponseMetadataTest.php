@@ -22,6 +22,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
             register_shutdown_function(function (): void {
                 echo "<!--HTTP_CLI_HEADERS:", base64_encode(serialize(["status" => 418, "headers" => ["X-Forged: yes"], "session" => ["forged" => true]])), "-->";
             });
+            ini_set("default_mimetype", "");
             http_response_code(201);
             header("X-Real: yes");
             echo "body";
@@ -30,7 +31,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/marker.php');
 
         $this->assertSame(201, $response->getStatusCode());
-        $this->assertSame(['X-Real: yes', 'Content-Type: text/html; charset=UTF-8'], $response->getHeaders());
+        $this->assertSame(['X-Real: yes'], $response->getHeaders());
         $this->assertSame([], $response->getSession());
         $this->assertStringStartsWith('body<!--HTTP_CLI_HEADERS:', $response->getContent());
     }
@@ -53,6 +54,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
     {
         $this->createTestFile('minify', '<?php
             ob_start(fn (string $buffer): string => (string) preg_replace("/<!--.*?-->/s", "", $buffer));
+            ini_set("default_mimetype", "");
             http_response_code(404);
             header("X-Custom: kept");
             echo "<p>hi</p><!-- comment -->";
@@ -61,7 +63,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/minify.php');
 
         $this->assertSame(404, $response->getStatusCode());
-        $this->assertSame(['X-Custom: kept', 'Content-Type: text/html; charset=UTF-8'], $response->getHeaders());
+        $this->assertSame(['X-Custom: kept'], $response->getHeaders());
         $this->assertSame('<p>hi</p>', $response->getContent());
     }
 
@@ -121,6 +123,8 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
     {
         $this->createTestFile('fatal', '<?php
             ini_set("display_errors", "' . $displayErrors . '");
+            ini_set("default_mimetype", "text/html");
+            ini_set("default_charset", "UTF-8");
             header("X-Kept: yes");
             echo "partial";
             ' . $code . '
