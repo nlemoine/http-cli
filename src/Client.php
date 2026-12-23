@@ -51,8 +51,12 @@ final class Client
 
         // Determine which file to execute based on URL path
         $path = parse_url($url, PHP_URL_PATH);
+        $directoryIndex = is_string($path) ? $this->resolveDirectoryIndex($path) : null;
 
-        if (is_string($path) && pathinfo($path, PATHINFO_EXTENSION) === 'php') {
+        if ($directoryIndex !== null) {
+            // URL points to a directory that has its own index
+            $script = $directoryIndex;
+        } elseif (is_string($path) && pathinfo($path, PATHINFO_EXTENSION) === 'php') {
             // URL points to a specific PHP file, relative to the document root
             $script = $this->resolveScript(ltrim($path, '/'));
         } else {
@@ -335,6 +339,31 @@ final class Client
         }
 
         return $documentRootRealPath;
+    }
+
+    /**
+     * Find the "index.php" of the directory a request path points to, as a web server does before it hands the request
+     * to the front controller.
+     *
+     * @param string $path Path of the request URL
+     * @return array{string, string, string}|null Same as resolveScript(), or null when the path isn't one of a directory
+     *                                            whose index is a file inside the document root
+     */
+    private function resolveDirectoryIndex(string $path): ?array
+    {
+        if (! str_ends_with($path, '/')) {
+            return null;
+        }
+
+        // The index gets every check of a script requested by its name
+        $script = $this->resolveScript(ltrim($path, '/') . 'index.php');
+
+        if ($script === null || $script[0] === '/index.php') {
+            // The document root itself runs the configured file, whatever its name is
+            return null;
+        }
+
+        return $script;
     }
 
     /**

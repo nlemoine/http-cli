@@ -213,7 +213,7 @@ final class MyGlobalsHandler implements GlobalsHandler
 
 ### Static Files
 
-By default, only PHP scripts are handled: a request for `/assets/app.css` runs `file`, like any other path. Pass a `StaticFiles` to serve the files of the document root as a web server does, before the request reaches the front controller:
+By default, only PHP scripts are handled: a request for `/assets/app.css` runs `file`, like any path that isn't the one of a PHP script. Pass a `StaticFiles` to serve the files of the document root as a web server does, before the request reaches the front controller:
 
 ```php
 use n5s\HttpCli\Client;
@@ -341,7 +341,12 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 
 ### Behavioral Differences
 
-- **Script resolution**: A URL path ending in `.php` runs that file from the document root, and any other path runs `file`, unless it is a static file and [static files](#static-files) are enabled. The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started.
+- **Script resolution**: The path of the URL decides which script runs:
+    - `/page.php`, or `/page.php/`, runs this file of the document root.
+    - `/admin/` runs `admin/index.php` if there is one, even when your front controller has a route for `/admin/`.
+    - Any other path runs `file`, `/` and `/admin` included, unless it is a static file and [static files](#static-files) are enabled.
+
+    The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started. The `index.php` of a directory is the exception: `file` gets the request instead.
 - **Host**: The host of the URL only fills `$_SERVER`, every request is answered from your document root. When the HTTP client follows a redirect to another site, that site is never contacted, your document root answers instead. Guzzle and WordPress Requests follow redirects, and so do Symfony's `HttpBrowser` and decorators such as `NoPrivateNetworkHttpClient`.
 - **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, even when `display_errors` is on, where PHP under a web server keeps the `200`. If the script had already set another status, it is kept, except after an uncaught exception, which always returns a `500`.
 - **Shutdown functions and destructors**: A fatal error there returns a `500` too, and a status or a header set there is kept, even if the script has already printed something. A fatal error in an output callback is only detected if the script flushes the buffer itself, not if PHP does it after the destructors. `exit(255)` in a destructor returns a `500`, because it looks like a fatal error. With PHP 8.2, an uncaught exception there keeps the status the script had set.
