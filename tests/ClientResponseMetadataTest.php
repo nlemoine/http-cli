@@ -145,7 +145,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         yield 'memory exhausted' => [$memory, '0'];
         yield 'memory exhausted, errors displayed' => [$memory, '1'];
         yield 'memory exhausted by small allocations' => ['ini_set("memory_limit", "8M"); $rows = []; while (true) { $rows[] = [count($rows)]; }', '0'];
-        yield 'compile error' => ['eval("class Broken implements Countable {}");', '0'];
+        yield 'compile error' => ['eval("break;");', '0'];
         yield 'user error' => ['@trigger_error("boom", E_USER_ERROR);', '0'];
         yield 'uncaught exception without handler' => ['restore_exception_handler(); throw new Exception("boom");', '0'];
     }
