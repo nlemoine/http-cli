@@ -143,7 +143,7 @@ $options = RequestOptions::create()
     ])
 
     // Headers & Auth
-    ->headers(['X-Custom' => 'value'])
+    ->headers(['X-Custom' => 'value'])   // Or a list of values, when the name repeats
     ->basicAuth('user', 'pass')
     ->bearerToken('token')
     ->cookies(['session' => 'abc123'])

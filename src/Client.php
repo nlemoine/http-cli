@@ -692,7 +692,7 @@ final class Client
     /**
      * Whether PHP would read the body as a form: the type is compared in any case and without its parameters.
      *
-     * @param array<string, string> $headers
+     * @param array<string, string|list<string>> $headers
      */
     private static function hasFormContentType(array $headers): bool
     {

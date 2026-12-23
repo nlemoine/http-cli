@@ -14,7 +14,7 @@ final class RequestOptionsBuilder
     private ?float $timeout = null;
 
     /**
-     * @var array<string, string>
+     * @var array<string, string|list<string>>
      */
     private array $headers = [];
 
@@ -49,7 +49,7 @@ final class RequestOptionsBuilder
     private ?string $userAgent = null;
 
     /**
-     * @var array<string, string>
+     * @var array<string, mixed>
      */
     private array $cookies = [];
 
@@ -75,7 +75,7 @@ final class RequestOptionsBuilder
     /**
      * Set all headers at once
      *
-     * @param array<string, string> $headers Headers as name => value pairs
+     * @param array<string, string|list<string>> $headers Headers as name => value pairs, or name => list of values when the name repeats
      */
     public function headers(array $headers): self
     {
@@ -197,7 +197,7 @@ final class RequestOptionsBuilder
     /**
      * Set all cookies at once
      *
-     * @param array<string, string> $cookies Cookies as name => value pairs
+     * @param array<string, mixed> $cookies Cookies as name => value pairs, a value may be an array
      */
     public function cookies(array $cookies): self
     {
