@@ -10,6 +10,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\RequestOptions;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Guzzle\CliHandler;
+use n5s\HttpCli\StaticFiles;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 
 /**
@@ -104,5 +105,45 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
 
         $this->assertSame(404, $response->getStatusCode());
         $this->assertSame('not found', (string) $response->getBody());
+    }
+
+    public function testStaticFileIsServed(): void
+    {
+        file_put_contents($this->testDocumentRoot . '/app.css', 'body{}');
+
+        $client = new GuzzleClient([
+            'handler' => HandlerStack::create(new CliHandler(new Client($this->testDocumentRoot, staticFiles: new StaticFiles()))),
+            'base_uri' => 'http://localhost/',
+        ]);
+
+        $response = $client->get('/app.css?v=1');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('text/css; charset=UTF-8', $response->getHeaderLine('Content-Type'));
+        $this->assertSame('6', $response->getHeaderLine('Content-Length'));
+        $this->assertSame('body{}', (string) $response->getBody());
+
+        $response = $client->head('/app.css');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('6', $response->getHeaderLine('Content-Length'));
+        $this->assertSame('', (string) $response->getBody());
+    }
+
+    public function testStaticFileIsWrittenToTheSink(): void
+    {
+        $bytes = random_bytes(2048);
+        file_put_contents($this->testDocumentRoot . '/logo.png', $bytes);
+
+        $client = new GuzzleClient([
+            'handler' => HandlerStack::create(new CliHandler(new Client($this->testDocumentRoot, staticFiles: new StaticFiles()))),
+            'base_uri' => 'http://localhost/',
+        ]);
+
+        $client->get('/logo.png', [
+            RequestOptions::SINK => $this->tempDir . '/downloaded.png',
+        ]);
+
+        $this->assertSame($bytes, file_get_contents($this->tempDir . '/downloaded.png'));
     }
 }

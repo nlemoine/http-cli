@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests\WordPress;
 
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Response;
+use n5s\HttpCli\StaticFiles;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use n5s\HttpCli\WordPress\Cli;
 use WpOrg\Requests\Capability;
@@ -1136,6 +1137,29 @@ class CliTest extends AbstractHttpCliTestCase
         $transport->request('http://localhost/', [], [], $options);
 
         $this->assertSame(3, $capturedMaxRedirects);
+    }
+
+    public function testStaticFileIsServed(): void
+    {
+        file_put_contents($this->testDocumentRoot . '/app.css', 'body{}');
+
+        $options = [
+            'transport' => new Cli(new Client($this->testDocumentRoot, staticFiles: new StaticFiles())),
+        ];
+
+        // Through Requests itself, which parses what the transport returns
+        $response = Requests::get('http://localhost/app.css', [], $options);
+
+        $this->assertSame(200, $response->status_code);
+        $this->assertSame('text/css; charset=UTF-8', $response->headers['content-type']);
+        $this->assertSame('6', $response->headers['content-length']);
+        $this->assertSame('body{}', $response->body);
+
+        $response = Requests::head('http://localhost/app.css', [], $options);
+
+        $this->assertSame(200, $response->status_code);
+        $this->assertSame('6', $response->headers['content-length']);
+        $this->assertSame('', $response->body);
     }
 
     private function createTransport(string $file = 'index.php'): Cli

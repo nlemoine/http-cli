@@ -176,6 +176,7 @@ $client = new Client(
     file: 'index.php',                   // Entry point inside documentRoot (default: index.php)
     globalsHandler: null,                // GlobalsHandler to customize superglobals
     phpExecutable: null,                 // PHP binary path (auto-detected)
+    staticFiles: null,                   // StaticFiles to serve the files that aren't PHP scripts
 );
 ```
 
@@ -209,6 +210,43 @@ final class MyGlobalsHandler implements GlobalsHandler
     }
 }
 ```
+
+### Static Files
+
+By default, only PHP scripts are handled: a request for `/assets/app.css` runs `file`, like any other path. Pass a `StaticFiles` to serve the files of the document root as a web server does, before the request reaches the front controller:
+
+```php
+use n5s\HttpCli\Client;
+use n5s\HttpCli\StaticFiles;
+
+$client = new Client(
+    documentRoot: '/path/to/your/app/public',
+    staticFiles: new StaticFiles(),
+);
+
+$response = $client->request('GET', '/assets/app.css');
+$response->getHeaders(); // ['Content-Type: text/css; charset=UTF-8', 'Content-Length: 1234', 'Last-Modified: ...']
+```
+
+The client answers these requests itself, PHP is not started. Only `GET` and `HEAD` requests are concerned. Everything that isn't served (a file that doesn't exist, another method, a file refused by the rules below) goes to `file`, exactly as it does without `StaticFiles`.
+
+Not every file of the document root is served:
+
+- Only the extensions listed in `StaticFiles::DEFAULT_CONTENT_TYPES` are served (HTML, CSS, JavaScript, JSON, images, fonts, audio and video). It is an allow list, so a `.php.bak`, `.sql` or `.yaml` file is never sent. Pass your own `contentTypes` to change it, `php` can't be one of them.
+- Hidden files and directories (a name starting with a dot) are never served, except `.well-known`.
+- Names are compared byte for byte, as on a case-sensitive filesystem. `/assets/APP.CSS` is not served for `assets/app.css`, on macOS and Windows either.
+- A symbolic link is followed only when the file it leads to is inside the document root. If your links lead elsewhere (`public/bundles` to `vendor/`, a shared uploads directory), list these directories in `allowedRoots`. The file a link leads to must pass the rules above too.
+
+```php
+$staticFiles = new StaticFiles(
+    allowedRoots: ['/path/to/your/app'],
+    contentTypes: StaticFiles::DEFAULT_CONTENT_TYPES + [
+        'md' => 'text/markdown; charset=UTF-8',
+    ],
+);
+```
+
+Keep `allowedRoots` as narrow as you can: a symbolic link placed in the document root can reach any file of these directories that has a served extension. Give absolute paths, written with the case the directories have on disk. A directory that doesn't exist throws a `RuntimeException` on every `GET` or `HEAD` request that isn't for a script, so that the mistake doesn't go unnoticed.
 
 ## Adapter Options Support
 
@@ -300,12 +338,12 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 | `fastcgi_finish_request()` | FPM-specific function |
 | APCu user cache | Not shared between CLI processes |
 | OPcache benefits | Each process starts fresh |
-| Static files | Only executes PHP - images, fonts, CSS, JS won't be served |
 
 ### Behavioral Differences
 
-- **Script resolution**: A URL path ending in `.php` runs that file from the document root, and any other path runs `file`. The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started.
+- **Script resolution**: A URL path ending in `.php` runs that file from the document root, and any other path runs `file`, unless it is a static file and [static files](#static-files) are enabled. The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started.
 - **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, even when `display_errors` is on, where PHP under a web server keeps the `200`. If the script had already set another status, it is kept, except after an uncaught exception, which always returns a `500`. A fatal error in a shutdown function is not detected, and a status or a header set there is lost.
+- **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file. A directory is not resolved to its `index.html`.
 - **Performance**: Process spawning overhead, but no DNS resolution, TCP/SSL handshake, or network latency
 - **`$_SERVER` values**: Some values like `SERVER_SOFTWARE` will differ from Apache/nginx
 - **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would.

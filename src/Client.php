@@ -34,7 +34,8 @@ final class Client
         string $documentRoot,
         private readonly ?string $file = 'index.php',
         private readonly ?GlobalsHandler $globalsHandler = null,
-        private ?string $phpExecutable = null
+        private ?string $phpExecutable = null,
+        private readonly ?StaticFiles $staticFiles = null,
     ) {
         $this->documentRoot = rtrim($documentRoot, '/\\');
     }
@@ -52,11 +53,20 @@ final class Client
         if (is_string($path) && pathinfo($path, PATHINFO_EXTENSION) === 'php') {
             // URL points to a specific PHP file, relative to the document root
             $script = $this->resolveScript(ltrim($path, '/'));
-        } elseif ($this->file !== null) {
+        } else {
+            // Like a web server: a file that exists is served before the front controller gets the request
+            $staticResponse = is_string($path) ? $this->serveStaticFile($method, $path) : null;
+
+            if ($staticResponse !== null) {
+                return $staticResponse;
+            }
+
+            if ($this->file === null) {
+                throw new RuntimeException('No file to execute: the client was constructed with a null $file and the URL does not point to a .php file.');
+            }
+
             // Use the default configured file
             $script = $this->resolveScript($this->file);
-        } else {
-            throw new RuntimeException('No file to execute: the client was constructed with a null $file and the URL does not point to a .php file.');
         }
 
         if ($script === null) {
@@ -65,7 +75,7 @@ final class Client
                 statusCode: 404,
                 headers: ['Content-Type: text/plain; charset=UTF-8'],
                 content: "File not found.\n",
-                process: new Process([$this->getPhpExecutable()], $this->documentRoot),
+                process: $this->neverStartedProcess(),
             );
         }
 
@@ -243,6 +253,89 @@ final class Client
     }
 
     /**
+     * Answer a request for a static file of the document root, without starting PHP.
+     *
+     * @param string $path Path of the request URL
+     * @return Response|null Null when static files are not enabled, or when this request isn't one for a file they
+     *                       serve: the front controller then gets it, as it always did
+     */
+    private function serveStaticFile(string $method, string $path): ?Response
+    {
+        $method = strtoupper($method);
+
+        if ($this->staticFiles === null || ! in_array($method, ['GET', 'HEAD'], true)) {
+            return null;
+        }
+
+        $file = $this->staticFiles->resolve($this->documentRootRealPath(), $path);
+
+        if ($file === null) {
+            return null;
+        }
+
+        [$realPath, $contentType] = $file;
+
+        if ($method === 'HEAD') {
+            // A HEAD response has the headers of the GET one and no body: the file doesn't have to be read
+            $content = '';
+            $contentLength = is_readable($realPath) ? @filesize($realPath) : false;
+        } else {
+            // Silenced: the file may have been removed or made unreadable since it was resolved
+            $content = @file_get_contents($realPath);
+            $contentLength = $content === false ? false : strlen($content);
+        }
+
+        if ($content === false || $contentLength === false) {
+            return null;
+        }
+
+        $headers = [
+            'Content-Type: ' . $contentType,
+            'Content-Length: ' . $contentLength,
+        ];
+
+        $modificationTime = @filemtime($realPath);
+
+        if ($modificationTime !== false) {
+            $headers[] = 'Last-Modified: ' . gmdate('D, d M Y H:i:s', $modificationTime) . ' GMT';
+        }
+
+        return new Response(
+            statusCode: 200,
+            headers: $headers,
+            content: $content,
+            process: $this->neverStartedProcess(),
+        );
+    }
+
+    /**
+     * The process of a response that didn't need one.
+     */
+    private function neverStartedProcess(): Process
+    {
+        return new Process([$this->getPhpExecutable()], $this->documentRoot);
+    }
+
+    /**
+     * Resolve the document root. Every path a request leads to is resolved after this call.
+     */
+    private function documentRootRealPath(): string
+    {
+        // realpath() answers from a cache that PHP keeps for realpath_cache_ttl seconds. A directory replaced by a
+        // symbolic link since the last request would still look like a directory: the path would be checked as it
+        // was, then opened as it is.
+        clearstatcache(true);
+
+        $documentRootRealPath = realpath($this->documentRoot);
+
+        if ($documentRootRealPath === false || ! is_dir($documentRootRealPath)) {
+            throw new RuntimeException(sprintf('The document root "%s" does not exist or is not a directory.', $this->documentRoot));
+        }
+
+        return $documentRootRealPath;
+    }
+
+    /**
      * Resolve the script to execute, confined to the document root.
      *
      * The path is first normalized lexically ("." and ".." segments, repeated separators), as a web server does with the
@@ -255,16 +348,7 @@ final class Client
      */
     private function resolveScript(string $file): ?array
     {
-        // realpath() answers from a cache that PHP keeps for realpath_cache_ttl seconds. A directory replaced by a
-        // symbolic link since the last request would still look like a directory: the path would be checked as it
-        // was, then opened as it is.
-        clearstatcache(true);
-
-        $documentRootRealPath = realpath($this->documentRoot);
-
-        if ($documentRootRealPath === false || ! is_dir($documentRootRealPath)) {
-            throw new RuntimeException(sprintf('The document root "%s" does not exist or is not a directory.', $this->documentRoot));
-        }
+        $documentRootRealPath = $this->documentRootRealPath();
 
         if (str_contains($file, "\0")) {
             return null;
@@ -293,27 +377,10 @@ final class Client
             $relativePath = $file;
         }
 
-        $segments = [];
-        foreach (explode('/', $relativePath) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
-            }
+        $segments = PathSegments::normalize($relativePath);
 
-            if ($segment === '..') {
-                if ($segments === []) {
-                    // Above the document root
-                    return null;
-                }
-
-                array_pop($segments);
-
-                continue;
-            }
-
-            $segments[] = $segment;
-        }
-
-        if ($segments === []) {
+        if ($segments === null || $segments === []) {
+            // Above the document root, or the document root itself
             return null;
         }
 

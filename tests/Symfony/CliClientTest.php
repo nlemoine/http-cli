@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Symfony;
 
 use n5s\HttpCli\Client;
+use n5s\HttpCli\StaticFiles;
 use n5s\HttpCli\Symfony\CliClient;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -550,6 +551,28 @@ class CliClientTest extends AbstractHttpCliTestCase
             $this->assertInstanceOf(\RuntimeException::class, $e->getPrevious());
             $this->assertSame($e->getMessage(), $e->getPrevious()->getMessage());
         }
+    }
+
+    public function testStaticFileIsServed(): void
+    {
+        $this->createTestFile('index', '<?php echo "front controller";');
+        file_put_contents($this->testDocumentRoot . '/app.css', 'body{}');
+
+        $client = new CliClient(new Client($this->testDocumentRoot, staticFiles: new StaticFiles()));
+
+        $response = $client->request('GET', 'http://localhost/app.css');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['text/css; charset=UTF-8'], $response->getHeaders()['content-type']);
+        $this->assertSame(['6'], $response->getHeaders()['content-length']);
+        $this->assertSame('body{}', $response->getContent());
+        $this->assertSame('front controller', $client->request('GET', 'http://localhost/missing.css')->getContent());
+
+        $response = $client->request('HEAD', 'http://localhost/app.css');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['6'], $response->getHeaders()['content-length']);
+        $this->assertSame('', $response->getContent());
     }
 
     private function createClient(string $file = 'index.php'): CliClient
