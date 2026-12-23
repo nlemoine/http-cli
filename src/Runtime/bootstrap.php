@@ -72,6 +72,16 @@ use n5s\HttpCli\Runtime\UploadedFiles;
     // Hand the status, headers and session back to the client at script end, through the metadata file rather than
     // the output, so that nothing the script prints can change them
     register_shutdown_function(function () use ($headerManager, $metadataFile): void {
+        // As PHP does under a web server, a fatal error turns a 200 into a 500, and the script's own shutdown functions
+        // see it. PHP leaves the 200 when display_errors is on. Not here: the CLI turns it on by default, and a script
+        // that died would look like a success.
+        $fatalErrors = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
+        $lastErrorType = error_get_last()['type'] ?? 0;
+
+        if (($lastErrorType & $fatalErrors) !== 0 && $headerManager->http_response_code() === 200) {
+            $headerManager->http_response_code(500);
+        }
+
         // Capture final session state
         $sessionData = [];
         if (session_status() === PHP_SESSION_ACTIVE) {
