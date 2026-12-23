@@ -493,6 +493,10 @@ final class Client
 
         foreach ($request->headers->all() as $key => $value) {
             $key = strtoupper(str_replace('-', '_', $key));
+            if ($key === 'PROXY') {
+                // The same as PHP under a web server: this header never becomes HTTP_PROXY
+                continue;
+            }
             if (\in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH', 'CONTENT_MD5'], true)) {
                 $globals['_SERVER'][$key] = implode(', ', $value);
             } else {

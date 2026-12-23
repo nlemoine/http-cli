@@ -253,6 +253,78 @@ final class ClientSuperglobalsTest extends AbstractHttpCliTestCase
         $this->assertSame($expected, json_decode($response->getContent(), true));
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function proxyHeaderProvider(): iterable
+    {
+        yield 'usual case' => ['Proxy'];
+        yield 'lowercase' => ['proxy'];
+        yield 'uppercase' => ['PROXY'];
+    }
+
+    #[DataProvider('proxyHeaderProvider')]
+    public function testProxyHeaderIsNotInServer(string $name): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode([
+            "proxy" => array_key_exists("HTTP_PROXY", $_SERVER),
+            "other" => $_SERVER["HTTP_PROXY_AUTHORIZATION"] ?? null,
+        ]);');
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/', RequestOptions::create()
+            ->headers([
+                $name => 'http://proxy.example:3128',
+                'Proxy-Authorization' => 'Basic abc',
+            ])
+            ->build());
+
+        // The same as PHP under a web server, which leaves out this header only
+        $this->assertSame([
+            'proxy' => false,
+            'other' => 'Basic abc',
+        ], json_decode($response->getContent(), true));
+    }
+
+    public function testHttpProxySetByAGlobalsHandlerIsKept(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode($_SERVER["HTTP_PROXY"] ?? null);');
+
+        $handler = new class() implements GlobalsHandler {
+            public function handle(array &$globals): void
+            {
+                $globals['_SERVER']['HTTP_PROXY'] ??= 'http://handler.example:3128';
+            }
+        };
+
+        $response = (new Client($this->testDocumentRoot, globalsHandler: $handler))->request('GET', 'http://localhost/', RequestOptions::create()
+            ->header('Proxy', 'http://header.example:3128')
+            ->build());
+
+        $this->assertSame('http://handler.example:3128', json_decode($response->getContent(), true));
+    }
+
+    public function testHttpProxyOfTheEnvironmentIsKept(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode(getenv("HTTP_PROXY"));');
+
+        $previousValue = getenv('HTTP_PROXY');
+        $previousServer = $_SERVER;
+        // Symfony Process only passes on the variables that are in $_SERVER too
+        putenv('HTTP_PROXY=http://environment.example:3128');
+        $_SERVER['HTTP_PROXY'] = 'http://environment.example:3128';
+
+        try {
+            $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/', RequestOptions::create()
+                ->header('Proxy', 'http://header.example:3128')
+                ->build());
+        } finally {
+            putenv($previousValue === false ? 'HTTP_PROXY' : "HTTP_PROXY={$previousValue}");
+            $_SERVER = $previousServer;
+        }
+
+        $this->assertSame('http://environment.example:3128', json_decode($response->getContent(), true));
+    }
+
     private function client(string $iniOptions, ?GlobalsHandler $handler = null): Client
     {
         return new Client($this->testDocumentRoot, 'index.php', $handler, $this->phpWithIni($iniOptions));
