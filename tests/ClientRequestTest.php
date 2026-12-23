@@ -182,6 +182,17 @@ class ClientRequestTest extends AbstractHttpCliTestCase
         $this->assertSame('x', json_decode($response->getContent(), true));
     }
 
+    public function testRequestWithSeveralValuesForOneHeader(): void
+    {
+        $this->createTestFile('header', '<?php echo $_SERVER["HTTP_X_MULTI"];');
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', '/header.php', new RequestOptions(headers: [
+            'X-Multi' => ['a', 'b'],
+        ]));
+
+        $this->assertSame('a, b', $response->getContent());
+    }
+
     // Multipart / File Upload Tests
 
     public function testRequestWithSingleFileUpload(): void
