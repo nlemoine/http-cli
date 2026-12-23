@@ -18,7 +18,8 @@ final class ArchitectureTest extends TestCase
      */
     private const DEPENDENCIES = [
         'Bridge' => ['Client', 'OptionsAdapterInterface', 'Request', 'Response', 'UnsupportedFeatureException'],
-        'DocumentRoot' => [],
+        'DocumentRoot' => ['Exception'],
+        'Exception' => [],
         'Request' => [],
         'Response' => [],
         'Runtime' => [],
