@@ -12,6 +12,7 @@ use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\ServerException;
+use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpClient\Psr18Client;
 use Symfony\Component\HttpClient\Response\StreamableInterface;
 use Symfony\Component\HttpClient\Retry\GenericRetryStrategy;
@@ -299,6 +300,86 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertEquals(302, $response->getStatusCode());
         $headers = $response->getHeaders(false);
         $this->assertArrayHasKey('location', $headers);
+    }
+
+    /**
+     * @param list<string> $locations
+     */
+    #[DataProvider('redirectUrlProvider')]
+    public function testRedirectUrlIsTheResolvedLocation(array $locations, ?string $expected, string $url = 'http://localhost/dir/page?a=1'): void
+    {
+        $response = $this->requestRedirect($locations, 302, $url);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame($expected, $response->getInfo('redirect_url'));
+        $this->assertSame($expected, $response->getInfo()['redirect_url']);
+        // Nothing is followed
+        $this->assertSame($url, $response->getInfo('url'));
+        $this->assertSame(0, $response->getInfo('redirect_count'));
+    }
+
+    /**
+     * @return iterable<string, array{0: list<string>, 1: string|null, 2?: string}>
+     */
+    public static function redirectUrlProvider(): iterable
+    {
+        yield 'absolute URL' => [['https://other.test/'], 'https://other.test/'];
+        yield 'absolute URL without a path' => [['https://other.test'], 'https://other.test/'];
+        yield 'other host, same scheme' => [['//other.test/p'], 'http://other.test/p'];
+        yield 'absolute path' => [['/new?x=1'], 'http://localhost/new?x=1'];
+        yield 'relative path' => [['next'], 'http://localhost/dir/next'];
+        yield 'parent directory' => [['../x'], 'http://localhost/x'];
+        yield 'query only' => [['?b=2'], 'http://localhost/dir/page?b=2'];
+        yield 'fragment only' => [['#top'], 'http://localhost/dir/page?a=1#top'];
+        yield 'characters to encode' => [["/caf\u{e9} \u{e0}"], 'http://localhost/caf%C3%A9%20%C3%A0'];
+        yield 'path that PHP sees as empty' => [['0'], 'http://localhost/dir/0'];
+        yield 'port of the request' => [['next'], 'http://localhost:8080/next', 'http://localhost:8080/page'];
+
+        yield 'no location' => [[], null];
+        yield 'empty location' => [[''], null];
+        yield 'backslash' => [['\\\\other.test/'], null];
+        yield 'scheme that is not HTTP' => [['mailto:me@other.test'], null];
+        yield 'malformed URL' => [['http://'], null];
+
+        // Symfony's clients keep the first one, and its curl client ignores the empty ones
+        yield 'first of several locations' => [['first', 'second'], 'http://localhost/dir/first'];
+        yield 'empty location before another one' => [['', 'second'], 'http://localhost/dir/second'];
+    }
+
+    #[DataProvider('redirectUrlStatusProvider')]
+    public function testRedirectUrlDependsOnTheStatus(int $status, ?string $expected): void
+    {
+        $response = $this->requestRedirect(['/new'], $status);
+
+        $this->assertSame($status, $response->getStatusCode());
+        $this->assertSame(['/new'], $response->getHeaders(false)['location']);
+        $this->assertSame($expected, $response->getInfo('redirect_url'));
+    }
+
+    /**
+     * @return iterable<string, array{int, string|null}>
+     */
+    public static function redirectUrlStatusProvider(): iterable
+    {
+        foreach ([300, 301, 302, 303, 304, 307, 308, 399] as $status) {
+            yield (string) $status => [$status, 'http://localhost/new'];
+        }
+
+        foreach ([200, 201, 400, 503] as $status) {
+            yield (string) $status => [$status, null];
+        }
+    }
+
+    public function testRedirectUrlIsResolvedAgainstTheUrlBuiltFromTheOptions(): void
+    {
+        $response = $this->requestRedirect(['#top'], 302, 'page', [
+            'base_uri' => 'http://example.test/dir/',
+            'query' => [
+                'a' => '1',
+            ],
+        ]);
+
+        $this->assertSame('http://example.test/dir/page?a=1#top', $response->getInfo('redirect_url'));
     }
 
     public function testResponseWithoutContentTypeIsHtml(): void
@@ -785,6 +866,29 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertSame(200, $response->getStatusCode());
     }
 
+    public function testNoPrivateNetworkHttpClientFollowsARedirectToAnotherHostWithoutTheCredentials(): void
+    {
+        $this->createTestFile('index', '<?php
+            $authorization = $_SERVER["HTTP_AUTHORIZATION"] ?? "none";
+            if ($_SERVER["HTTP_HOST"] === "93.184.216.34") {
+                header("Location: http://93.184.216.35/?first=" . urlencode($authorization));
+                exit;
+            }
+            echo $_SERVER["HTTP_HOST"], ", first: ", $_GET["first"], ", then: ", $authorization;
+        ');
+        // Public IP addresses, so that the decorator makes no DNS query
+        $client = new NoPrivateNetworkHttpClient($this->createClient());
+
+        $response = $client->request('GET', 'http://93.184.216.34/', [
+            'headers' => [
+                'Authorization' => 'Bearer secret',
+            ],
+        ]);
+
+        $this->assertSame('93.184.216.35, first: Bearer secret, then: none', $response->getContent());
+        $this->assertSame(1, $response->getInfo('redirect_count'));
+    }
+
     public function testConstructorDefaultHeadersAreSent(): void
     {
         $this->createTestFile('headers', '<?php echo $_SERVER["HTTP_X_DEFAULT"] ?? "missing";');
@@ -870,6 +974,21 @@ class CliClientTest extends AbstractHttpCliTestCase
         }
 
         return $chunks;
+    }
+
+    /**
+     * @param list<string> $locations Values of the Location headers the script sends
+     * @param array<string, mixed> $options
+     */
+    private function requestRedirect(array $locations, int $status, string $url = 'http://localhost/', array $options = []): ResponseInterface
+    {
+        $this->createTestFile('index', sprintf(
+            '<?php foreach (%s as $location) { header("Location: " . $location, false); } http_response_code(%d);',
+            var_export($locations, true),
+            $status
+        ));
+
+        return $this->createClient()->request('GET', $url, $options);
     }
 
     private function createClient(string $file = 'index.php'): CliClient
