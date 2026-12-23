@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli;
 
+use n5s\HttpCli\Request\RequestOptions;
+
 /**
  * Interface for transforming library-specific options TO unified RequestOptions
  */

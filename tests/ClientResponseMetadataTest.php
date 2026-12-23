@@ -6,7 +6,7 @@ namespace n5s\HttpCli\Tests;
 
 use __PHP_Incomplete_Class;
 use n5s\HttpCli\Client;
-use n5s\HttpCli\RequestOptions;
+use n5s\HttpCli\Request\RequestOptions;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
