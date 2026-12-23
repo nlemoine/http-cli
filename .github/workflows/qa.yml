@@ -14,9 +14,11 @@ concurrency:
 
 jobs:
   qa:
-    uses: nlemoine/.github/.github/workflows/php-qa.yml@d6574f76ad2cc59d03db7a24a3ce7f093c6df86a
+    uses: nlemoine/.github/.github/workflows/php-qa.yml@bad71c155752af6fe38e49c39d736245544df036
     with:
       cs-tool: ecs
       run-infection: true
+      # QA OK waits for Infection: without the diff mode, every run takes several minutes more
+      infection-diff: true
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
