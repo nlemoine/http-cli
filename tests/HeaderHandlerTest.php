@@ -54,6 +54,98 @@ class HeaderHandlerTest extends TestCase
         $this->assertFalse($result);
     }
 
+    public function testResponseCodeDoesNotReplaceTheStatusOfAFatalError(): void
+    {
+        $this->handler->sendFatalErrorStatus();
+        $this->assertSame(500, $this->handler->http_response_code(503));
+
+        $this->assertSame(503, $this->handler->http_response_code());
+        $this->assertSame(500, $this->handler->getResponseStatus());
+    }
+
+    public function testFatalErrorKeepsTheDefaultContentTypeWhateverTheResponseCode(): void
+    {
+        ini_set('default_mimetype', 'text/html');
+        ini_set('default_charset', 'UTF-8');
+
+        $this->handler->sendFatalErrorStatus();
+        $this->handler->http_response_code(304);
+
+        $this->assertSame(['Content-Type: text/html; charset=UTF-8'], $this->handler->getResponseHeaders());
+    }
+
+    /**
+     * @param callable(HeaderHandler): void $setStatus
+     */
+    #[DataProvider('statusSetByHeaderProvider')]
+    public function testHeaderReplacesTheStatusOfAFatalError(callable $setStatus): void
+    {
+        $this->handler->sendFatalErrorStatus();
+        $setStatus($this->handler);
+
+        $this->assertSame(503, $this->handler->getResponseStatus());
+    }
+
+    /**
+     * @return iterable<string, array{callable(HeaderHandler): void}>
+     */
+    public static function statusSetByHeaderProvider(): iterable
+    {
+        yield 'status line' => [
+            static fn (HeaderHandler $handler) => $handler->header('HTTP/1.1 503 Service Unavailable'),
+        ];
+        yield 'header with a status' => [
+            static fn (HeaderHandler $handler) => $handler->header('Retry-After: 60', true, 503),
+        ];
+    }
+
+    /**
+     * @param callable(HeaderHandler): void $change
+     */
+    #[DataProvider('changeProvider')]
+    public function testTellsWhenTheResponseChanges(callable $change, int $expectedCalls): void
+    {
+        $calls = 0;
+        $this->handler->onChange(function () use (&$calls): void {
+            $calls++;
+        });
+
+        $change($this->handler);
+
+        $this->assertSame($expectedCalls, $calls);
+    }
+
+    /**
+     * @return iterable<string, array{callable(HeaderHandler): void, int}>
+     */
+    public static function changeProvider(): iterable
+    {
+        yield 'header' => [
+            static fn (HeaderHandler $handler) => $handler->header('X-Custom: value'),
+            1,
+        ];
+        yield 'status line' => [
+            static fn (HeaderHandler $handler) => $handler->header('HTTP/1.1 404 Not Found'),
+            1,
+        ];
+        yield 'removed header' => [
+            static fn (HeaderHandler $handler) => $handler->header_remove('X-Custom'),
+            1,
+        ];
+        yield 'response code' => [
+            static fn (HeaderHandler $handler) => $handler->http_response_code(404),
+            1,
+        ];
+        yield 'response code read' => [
+            static fn (HeaderHandler $handler) => $handler->http_response_code(),
+            0,
+        ];
+        yield 'fatal error' => [
+            static fn (HeaderHandler $handler) => $handler->sendFatalErrorStatus(),
+            1,
+        ];
+    }
+
     public function testStartsWithEmptyHeadersList(): void
     {
         $this->assertSame([], $this->handler->headers_list());

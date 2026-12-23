@@ -241,7 +241,7 @@ final class Client
             $output = $e->getProcess()->getOutput();
         }
 
-        [$statusCode, $headers, $session] = $this->readMetadata($metadataFile);
+        [$statusCode, $headers, $session] = $this->readMetadata($metadataFile, $process->getExitCode());
 
         return new Response(
             statusCode: $statusCode,
@@ -408,7 +408,7 @@ final class Client
      *
      * @return array{int, list<string>, array<string, mixed>} [statusCode, headers, session]
      */
-    private function readMetadata(string $metadataFile): array
+    private function readMetadata(string $metadataFile, ?int $exitCode): array
     {
         // Missing or invalid metadata means the script ended abnormally: don't let it look like a success
         $defaults = [500, [], []];
@@ -426,18 +426,30 @@ final class Client
 
         if (
             ! is_array($metadata)
-            || ! isset($metadata['status'], $metadata['headers'])
+            || ! isset($metadata['status'], $metadata['headers'], $metadata['session'], $metadata['complete'])
             || ! is_int($metadata['status'])
             || ! is_array($metadata['headers'])
+            || ! is_string($metadata['session'])
+            || ! is_bool($metadata['complete'])
         ) {
             return $defaults;
         }
 
+        // A fatal error while PHP was shutting down stops everything before the metadata is complete. The exit code alone
+        // can't tell it, a script may call exit(255). Nor can the metadata, since exit() in a destructor also leaves it
+        // incomplete.
+        $endedWithFatalError = ! $metadata['complete'] && $exitCode === 255;
+
+        // An enum the calling process can't load makes the whole session unreadable. The page itself is fine, so it keeps
+        // its status and headers.
+        $session = @unserialize($metadata['session'], [
+            'allowed_classes' => [stdClass::class],
+        ]);
         /** @var array<string, mixed> $session */
-        $session = is_array($metadata['session'] ?? null) ? $metadata['session'] : [];
+        $session = is_array($session) ? $session : [];
 
         return [
-            $metadata['status'],
+            $endedWithFatalError && $metadata['status'] === 200 ? 500 : $metadata['status'],
             array_values(array_filter($metadata['headers'], is_string(...))),
             $session,
         ];
