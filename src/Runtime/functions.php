@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use n5s\HttpCli\Runtime\Cookie;
 use n5s\HttpCli\Runtime\HeaderHandler;
 use n5s\HttpCli\Runtime\UploadedFiles;
 
@@ -53,6 +54,22 @@ if (! function_exists('http_response_code')) {
     function http_response_code(int $response_code = 0): int|bool
     {
         return HeaderHandler::getInstance()->http_response_code($response_code);
+    }
+}
+
+if (! function_exists('setcookie')) {
+    /** @param array<mixed>|int|null $expires_or_options */
+    function setcookie(?string $name, ?string $value = '', array|int|null $expires_or_options = 0, ?string $path = '', ?string $domain = '', ?bool $secure = false, ?bool $httponly = false): bool
+    {
+        return Cookie::send('setcookie', func_num_args(), $name, $value, $expires_or_options, $path, $domain, $secure, $httponly);
+    }
+}
+
+if (! function_exists('setrawcookie')) {
+    /** @param array<mixed>|int|null $expires_or_options */
+    function setrawcookie(?string $name, ?string $value = '', array|int|null $expires_or_options = 0, ?string $path = '', ?string $domain = '', ?bool $secure = false, ?bool $httponly = false): bool
+    {
+        return Cookie::send('setrawcookie', func_num_args(), $name, $value, $expires_or_options, $path, $domain, $secure, $httponly);
     }
 }
 

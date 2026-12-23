@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Guzzle;
 
 use GuzzleHttp\Client as GuzzleClient;
+use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\HandlerStack;
@@ -165,5 +166,28 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
         ]);
 
         $this->assertSame($bytes, file_get_contents($this->tempDir . '/downloaded.png'));
+    }
+
+    public function testCookiesOfTheScriptReachTheCookieJar(): void
+    {
+        $this->createTestFile('login', '<?php setcookie("user", "john", time() + 3600, "/"); setcookie("theme", "dark", 0, "/"); session_name("app"); session_id("chosen"); session_start();');
+        $this->createTestFile('logout', '<?php setcookie("user", "", 0, "/");');
+        $jar = new CookieJar();
+        $options = [
+            RequestOptions::COOKIES => $jar,
+        ];
+
+        $this->client->get('/login.php', $options);
+
+        $this->assertSame([
+            'user' => 'john',
+            'theme' => 'dark',
+            'app' => 'chosen',
+        ], array_column($jar->toArray(), 'Value', 'Name'));
+        $this->assertGreaterThan(time(), $jar->getCookieByName('user')?->getExpires());
+
+        $this->client->get('/logout.php', $options);
+
+        $this->assertSame(['theme', 'app'], array_column($jar->toArray(), 'Name'));
     }
 }

@@ -231,6 +231,19 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('john', $body['user']);
     }
 
+    public function testCookiesOfTheScriptAreInTheHeaders(): void
+    {
+        $this->createTestFile('login', '<?php setcookie("user", "john doe", 0, "/"); setcookie("theme", "dark"); session_name("app"); session_id("chosen"); session_start(["cookie_httponly" => true, "cookie_samesite" => "Lax"]);');
+        $client = $this->createClient('login.php');
+
+        $response = $client->request('GET', 'http://localhost/login.php');
+
+        $this->assertSame(
+            ['user=john%20doe; path=/', 'theme=dark', 'app=chosen; path=/; HttpOnly; SameSite=Lax'],
+            $response->getHeaders()['set-cookie']
+        );
+    }
+
     // Response Status Tests
     public function testResponseStatusCode404(): void
     {
