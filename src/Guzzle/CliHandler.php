@@ -272,7 +272,8 @@ class CliHandler
         // this but is deprecated since Guzzle 8.5.
         $normalizedKeys = [];
         foreach (\array_keys($headers) as $name) {
-            $normalizedKeys[\strtolower($name)] = $name;
+            // PHP turns a name made of digits into an integer key
+            $normalizedKeys[\strtolower((string) $name)] = $name;
         }
         if (! isset($normalizedKeys['content-encoding'])) {
             return [$stream, $headers];
