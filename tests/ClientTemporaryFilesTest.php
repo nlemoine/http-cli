@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
-use n5s\HttpCli\RequestOptions;
+use n5s\HttpCli\Request\RequestOptions;
 
 /**
  * Temporary files created for a request must be gone once the request is over, not when the calling process exits.

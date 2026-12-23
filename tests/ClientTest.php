@@ -8,7 +8,7 @@ use Exception;
 use InvalidArgumentException;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\InheritEnvGlobalsHandler;
-use n5s\HttpCli\RequestOptions;
+use n5s\HttpCli\Request\RequestOptions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 

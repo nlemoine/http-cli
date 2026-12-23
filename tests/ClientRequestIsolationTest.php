@@ -6,7 +6,7 @@ namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
 use n5s\HttpCli\InheritEnvGlobalsHandler;
-use n5s\HttpCli\RequestOptions;
+use n5s\HttpCli\Request\RequestOptions;
 use n5s\HttpCli\Runtime\InputStream;
 use PHPUnit\Framework\Attributes\DataProvider;
 
