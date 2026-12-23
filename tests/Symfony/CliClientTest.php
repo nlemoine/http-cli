@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Symfony;
 
+use GuzzleHttp\Psr7\HttpFactory;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\StaticFiles;
 use n5s\HttpCli\Symfony\CliClient;
@@ -11,8 +12,11 @@ use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\ServerException;
+use Symfony\Component\HttpClient\Psr18Client;
+use Symfony\Component\HttpClient\Response\StreamableInterface;
 use Symfony\Component\HttpClient\Retry\GenericRetryStrategy;
 use Symfony\Component\HttpClient\RetryableHttpClient;
+use Symfony\Component\HttpClient\TraceableHttpClient;
 use Symfony\Contracts\HttpClient\ChunkInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -590,20 +594,78 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertSame([], self::describeStream($client, $response));
     }
 
-    public function testStreamResumesWhereThePreviousOneStopped(): void
+    /**
+     * @param list<string> $left
+     */
+    #[DataProvider('abandonedStreamProvider')]
+    public function testStreamResumesWhereThePreviousOneStopped(callable $shouldStop, array $left): void
     {
         $this->createTestFile('index', '<?php echo "body";');
         $client = $this->createClient();
         $response = $client->request('GET', 'http://localhost/');
 
         foreach ($client->stream($response) as $chunk) {
-            $this->assertTrue($chunk->isFirst());
-            break;
+            if ($shouldStop($chunk)) {
+                break;
+            }
         }
 
-        $this->assertSame(['content: body', 'last'], self::describeStream($client, $response));
+        $this->assertSame($left, self::describeStream($client, $response));
         $this->assertSame(['last'], self::describeStream($client, $response));
         $this->assertSame('body', $response->getContent());
+    }
+
+    /**
+     * @return iterable<string, array{callable(ChunkInterface): bool, list<string>}>
+     */
+    public static function abandonedStreamProvider(): iterable
+    {
+        yield 'on the first chunk' => [
+            static fn (ChunkInterface $chunk): bool => $chunk->isFirst(),
+            ['content: body', 'last'],
+        ];
+        yield 'on the content' => [
+            static fn (ChunkInterface $chunk): bool => $chunk->getContent() !== '',
+            ['last'],
+        ];
+    }
+
+    /**
+     * @param callable(ResponseInterface): mixed $read
+     */
+    #[DataProvider('readTheBodyProvider')]
+    public function testStreamDoesNotRepeatABodyAlreadyRead(callable $read): void
+    {
+        $this->createTestFile('index', '<?php echo "[1]";');
+        $client = $this->createClient();
+
+        $response = $client->request('GET', 'http://localhost/');
+        $read($response);
+        $this->assertSame(['last'], self::describeStream($client, $response));
+
+        $response = $client->request('GET', 'http://localhost/');
+        $this->assertSame(['first', 'last'], self::describeStream(
+            $client,
+            $response,
+            static function (ResponseInterface $response, ChunkInterface $chunk) use ($read): void {
+                if ($chunk->isFirst()) {
+                    $read($response);
+                }
+            }
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{callable(ResponseInterface): mixed}>
+     */
+    public static function readTheBodyProvider(): iterable
+    {
+        yield 'getContent()' => [
+            static fn (ResponseInterface $response): string => $response->getContent(),
+        ];
+        yield 'toArray()' => [
+            static fn (ResponseInterface $response): array => $response->toArray(),
+        ];
     }
 
     public function testStreamYieldsAResponseGivenTwiceOnlyOnce(): void
@@ -641,6 +703,69 @@ class CliClientTest extends AbstractHttpCliTestCase
             ['first', 'content: body', 'last'],
             self::describeStream($client, $client->request('GET', 'http://localhost/'))
         );
+    }
+
+    /**
+     * @param callable(HttpClientInterface): HttpClientInterface $decorate
+     */
+    #[DataProvider('streamableClientProvider')]
+    public function testToStreamGivesTheWholeBodyEachTime(callable $decorate): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $decorate($this->createClient());
+        $response = $client->request('GET', 'http://localhost/');
+
+        $this->assertTrue(method_exists($response, 'toStream'));
+        $this->assertSame('body', stream_get_contents($response->toStream()));
+        $this->assertSame('body', stream_get_contents($response->toStream()));
+
+        $response = $client->request('GET', 'http://localhost/');
+
+        $this->assertSame(['first', 'content: body', 'last'], self::describeStream($client, $response));
+        $this->assertTrue(method_exists($response, 'toStream'));
+        $this->assertSame('body', stream_get_contents($response->toStream()));
+    }
+
+    /**
+     * @return iterable<string, array{callable(HttpClientInterface): HttpClientInterface}>
+     */
+    public static function streamableClientProvider(): iterable
+    {
+        yield 'the client itself' => [
+            static fn (HttpClientInterface $client): HttpClientInterface => $client,
+        ];
+        yield 'TraceableHttpClient' => [
+            static fn (HttpClientInterface $client): HttpClientInterface => new TraceableHttpClient($client),
+        ];
+        yield 'RetryableHttpClient' => [
+            static fn (HttpClientInterface $client): HttpClientInterface => new RetryableHttpClient($client),
+        ];
+    }
+
+    public function testToStreamThrowsOnAnErrorUnlessAskedNotTo(): void
+    {
+        $this->createTestFile('index', '<?php http_response_code(404); echo "not found";');
+        $response = $this->createClient()
+            ->request('GET', 'http://localhost/');
+
+        $this->assertInstanceOf(StreamableInterface::class, $response);
+        $this->assertSame('not found', stream_get_contents($response->toStream(false)));
+
+        $this->expectException(ClientException::class);
+
+        $response->toStream();
+    }
+
+    public function testPsr18ClientReadsTheBody(): void
+    {
+        $this->createTestFile('index', '<?php http_response_code(404); echo "not found";');
+        $factory = new HttpFactory();
+        $client = new Psr18Client($this->createClient(), $factory, $factory);
+
+        $response = $client->sendRequest($factory->createRequest('GET', 'http://localhost/'));
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame('not found', (string) $response->getBody());
     }
 
     public function testRetryableHttpClientRetries(): void

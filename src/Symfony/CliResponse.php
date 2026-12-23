@@ -9,13 +9,14 @@ use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\JsonException;
 use Symfony\Component\HttpClient\Exception\RedirectionException;
 use Symfony\Component\HttpClient\Exception\ServerException;
+use Symfony\Component\HttpClient\Response\StreamableInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
 /**
  * Adapter that wraps Client Response to implement Symfony's ResponseInterface
  * following the exact patterns used in Symfony's MockResponse.
  */
-final class CliResponse implements ResponseInterface
+final class CliResponse implements ResponseInterface, StreamableInterface
 {
     /**
      * @var array<string, mixed> Response metadata
@@ -52,6 +53,7 @@ final class CliResponse implements ResponseInterface
             'redirect_count' => 0,
             'redirect_url' => null,
             'user_data' => $requestOptions['user_data'] ?? null,
+            'canceled' => false,
             'debug' => '',
             'response_headers' => [],
         ];
@@ -84,7 +86,28 @@ final class CliResponse implements ResponseInterface
             $this->checkStatusCode();
         }
 
+        // As with Symfony, a stream doesn't give again a body that was already read
+        $this->firstChunkStreamed = true;
+        $this->contentStreamed = true;
+
         return $this->response->getContent();
+    }
+
+    /**
+     * Without it, Symfony reads the body with stream(), which gives it only once.
+     *
+     * @return resource
+     */
+    public function toStream(bool $throw = true)
+    {
+        $content = $this->getContent($throw);
+
+        /** @var resource $stream */
+        $stream = fopen('php://temp', 'w+');
+        fwrite($stream, $content);
+        rewind($stream);
+
+        return $stream;
     }
 
     /**
@@ -135,19 +158,19 @@ final class CliResponse implements ResponseInterface
     {
         $content = $this->response->getContent();
 
-        if (! $this->firstChunkStreamed && ! $this->isCanceled()) {
+        if (! $this->firstChunkStreamed && ! $this->info['canceled']) {
             $this->firstChunkStreamed = true;
 
             yield CliChunk::first();
         }
 
-        if (! $this->contentStreamed && $content !== '' && ! $this->isCanceled()) {
+        if (! $this->contentStreamed && $content !== '' && ! $this->info['canceled']) {
             $this->contentStreamed = true;
 
             yield CliChunk::content($content);
         }
 
-        if (! $this->isCanceled()) {
+        if (! $this->info['canceled']) {
             yield CliChunk::last(\strlen($content));
         }
     }
@@ -192,11 +215,6 @@ final class CliResponse implements ResponseInterface
             // Add to info response_headers array (preserving original case)
             $info['response_headers'][] = $header;
         }
-    }
-
-    private function isCanceled(): bool
-    {
-        return ($this->info['canceled'] ?? false) === true;
     }
 
     /**
