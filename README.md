@@ -305,7 +305,7 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 ### Behavioral Differences
 
 - **Script resolution**: A URL path ending in `.php` runs that file from the document root, and any other path runs `file`. The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started.
-- **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, unless it had already set a status other than `200`. This is what PHP does under a web server, except that it keeps the `200` when `display_errors` is on.
+- **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, even when `display_errors` is on, where PHP under a web server keeps the `200`. If the script had already set another status, it is kept, except after an uncaught exception, which always returns a `500`. A fatal error in a shutdown function is not detected, and a status or a header set there is lost.
 - **Performance**: Process spawning overhead, but no DNS resolution, TCP/SSL handshake, or network latency
 - **`$_SERVER` values**: Some values like `SERVER_SOFTWARE` will differ from Apache/nginx
 - **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would.
