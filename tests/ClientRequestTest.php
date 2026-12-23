@@ -170,6 +170,18 @@ class ClientRequestTest extends AbstractHttpCliTestCase
         $this->assertSame('Content with headers', $response->getContent());
     }
 
+    public function testHeaderNameMadeOfDigits(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode($_SERVER["HTTP_123"] ?? null);');
+
+        // PHP turns this array key into an integer
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/', new RequestOptions(headers: [
+            '123' => 'x',
+        ]));
+
+        $this->assertSame('x', json_decode($response->getContent(), true));
+    }
+
     // Multipart / File Upload Tests
 
     public function testRequestWithSingleFileUpload(): void

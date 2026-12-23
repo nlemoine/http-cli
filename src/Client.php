@@ -492,7 +492,8 @@ final class Client
         ];
 
         foreach ($request->headers->all() as $key => $value) {
-            $key = strtoupper(str_replace('-', '_', $key));
+            // PHP turns a name made of digits into an integer key
+            $key = strtoupper(str_replace('-', '_', (string) $key));
             if ($key === 'PROXY') {
                 // The same as PHP under a web server: this header never becomes HTTP_PROXY
                 continue;
