@@ -705,7 +705,7 @@ class CliTest extends AbstractHttpCliTestCase
         $this->assertEquals(strlen('Content here'), $transport->info['content_length']);
         $this->assertGreaterThan(0, $transport->info['total_time']);
         // New fields
-        $this->assertEquals('text/plain', $transport->info['content_type']);
+        $this->assertEquals('text/plain;charset=UTF-8', $transport->info['content_type']);
         $this->assertEquals(strlen('Content here'), $transport->info['size_download']);
         $this->assertEquals(0, $transport->info['redirect_count']);
     }
@@ -965,14 +965,24 @@ class CliTest extends AbstractHttpCliTestCase
     }
 
     // Content type in info
-    public function testInfoContentTypeIsEmptyWhenNotSet(): void
+    public function testInfoContentTypeIsTheDefaultOneOfPhpWhenNotSet(): void
     {
         $this->createTestFile('noheader', '<?php echo "No content type";');
         $transport = $this->createTransport('noheader.php');
 
         $transport->request('http://localhost/noheader.php', [], [], $this->getDefaultOptions());
 
-        $this->assertEquals('', $transport->info['content_type']);
+        $this->assertSame('text/html; charset=UTF-8', $transport->info['content_type']);
+    }
+
+    public function testInfoContentTypeIsEmptyWhenTheScriptDisablesTheDefaultOne(): void
+    {
+        $this->createTestFile('noheader', '<?php ini_set("default_mimetype", ""); echo "No content type";');
+        $transport = $this->createTransport('noheader.php');
+
+        $transport->request('http://localhost/noheader.php', [], [], $this->getDefaultOptions());
+
+        $this->assertSame('', $transport->info['content_type']);
     }
 
     public function testRequestMultipleUsesEachRequestHeadersDataAndOptions(): void

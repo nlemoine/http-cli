@@ -30,7 +30,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/marker.php');
 
         $this->assertSame(201, $response->getStatusCode());
-        $this->assertSame(['X-Real: yes'], $response->getHeaders());
+        $this->assertSame(['X-Real: yes', 'Content-Type: text/html; charset=UTF-8'], $response->getHeaders());
         $this->assertSame([], $response->getSession());
         $this->assertStringStartsWith('body<!--HTTP_CLI_HEADERS:', $response->getContent());
     }
@@ -61,7 +61,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/minify.php');
 
         $this->assertSame(404, $response->getStatusCode());
-        $this->assertSame(['X-Custom: kept'], $response->getHeaders());
+        $this->assertSame(['X-Custom: kept', 'Content-Type: text/html; charset=UTF-8'], $response->getHeaders());
         $this->assertSame('<p>hi</p>', $response->getContent());
     }
 
@@ -130,7 +130,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/fatal.php');
 
         $this->assertSame(500, $response->getStatusCode());
-        $this->assertSame(['X-Kept: yes'], $response->getHeaders());
+        $this->assertSame(['X-Kept: yes', 'Content-Type: text/html; charset=UTF-8'], $response->getHeaders());
         $this->assertStringStartsWith('partial', $response->getContent());
         $this->assertStringNotContainsString('not reached', $response->getContent());
     }
@@ -206,6 +206,30 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
         yield 'exit(255)' => ['exit(255);'];
         yield 'user error handled by the script' => ['set_error_handler(fn (): bool => true); trigger_error("boom", E_USER_ERROR);'];
         yield 'caught syntax error' => ['try { eval("a b c"); } catch (ParseError) {}'];
+    }
+
+    public function testResponseWithoutContentTypeGetsTheDefaultOneOfPhp(): void
+    {
+        $this->createTestFile('default_type', '<?php
+            ini_set("default_mimetype", "text/html");
+            ini_set("default_charset", "ISO-8859-1");
+            echo json_encode(headers_list());
+        ');
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/default_type.php');
+
+        $this->assertSame(['Content-Type: text/html; charset=ISO-8859-1'], $response->getHeaders());
+        $this->assertSame('[]', $response->getContent());
+    }
+
+    public function testScriptCanDisableTheDefaultContentType(): void
+    {
+        // What Symfony's Response::prepare() does for a response without a body
+        $this->createTestFile('no_default_type', '<?php ini_set("default_mimetype", ""); http_response_code(204);');
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/no_default_type.php');
+
+        $this->assertSame([], $response->getHeaders());
     }
 
     public function testMetadataFileIsRemovedAfterTheRequest(): void

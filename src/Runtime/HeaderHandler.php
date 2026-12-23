@@ -96,6 +96,11 @@ final class HeaderHandler implements Stringable
 
     private int $responseCode = 200;
 
+    /**
+     * Turned off for good by the first Content-Type the script sets: removing it doesn't bring the default one back.
+     */
+    private bool $sendDefaultContentType = true;
+
     private bool $headersSent = false;
 
     private ?string $headersSentFile = null;
@@ -256,6 +261,16 @@ final class HeaderHandler implements Stringable
             }));
         }
 
+        if (strcasecmp($name, 'Content-Type') === 0) {
+            $this->sendDefaultContentType = false;
+
+            // PHP compares both strings as is, uppercase ones don't match
+            $charset = (string) ini_get('default_charset');
+            if ($charset !== '' && str_starts_with($value, 'text/') && ! str_contains($value, 'charset=')) {
+                $value .= ';charset=' . $charset;
+            }
+        }
+
         $this->headers[] = $name . ': ' . $value;
 
         if ($http_response_code > 0) {
@@ -320,6 +335,28 @@ final class HeaderHandler implements Stringable
     public function headers_list(): array
     {
         return $this->headers;
+    }
+
+    /**
+     * Get the headers the response is sent with: those of the script, and the Content-Type PHP adds when it set none.
+     *
+     * @return array<int, string>
+     */
+    public function getResponseHeaders(): array
+    {
+        // Read at the end of the script, which may change it: Symfony empties it for a response without a body
+        $contentType = (string) ini_get('default_mimetype');
+
+        if (! $this->sendDefaultContentType || $contentType === '' || $this->responseCode === 304) {
+            return $this->headers;
+        }
+
+        $charset = (string) ini_get('default_charset');
+        if ($charset !== '' && strncasecmp($contentType, 'text/', 5) === 0) {
+            $contentType .= '; charset=' . $charset;
+        }
+
+        return [...$this->headers, 'Content-Type: ' . $contentType];
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Runtime\HeaderHandler;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use RuntimeException;
@@ -27,6 +28,8 @@ class HeaderHandlerTest extends TestCase
     {
         parent::tearDown();
         HeaderHandler::resetInstance();
+        ini_restore('default_mimetype');
+        ini_restore('default_charset');
     }
 
     public function testStartsWithDefaultResponseCode(): void
@@ -280,6 +283,116 @@ class HeaderHandlerTest extends TestCase
         $this->assertStringContainsString('HTTP/1.1 200 OK', $headerString);
         $this->assertStringContainsString('Content-Type: text/plain', $headerString);
         $this->assertStringContainsString('X-Custom: test', $headerString);
+    }
+
+    /**
+     * The expected values are what PHP sends under its built-in server and php-cgi.
+     *
+     * @param callable(HeaderHandler): void $script
+     * @param list<string> $expected
+     */
+    #[DataProvider('contentTypeProvider')]
+    public function testContentTypeFollowsPhp(callable $script, array $expected): void
+    {
+        ini_set('default_mimetype', 'text/html');
+        ini_set('default_charset', 'UTF-8');
+
+        $script($this->handler);
+
+        $this->assertSame($expected, $this->handler->getResponseHeaders());
+    }
+
+    /**
+     * @return iterable<string, array{callable(HeaderHandler): void, list<string>}>
+     */
+    public static function contentTypeProvider(): iterable
+    {
+        yield 'nothing sent' => [
+            static function (): void {
+            },
+            ['Content-Type: text/html; charset=UTF-8'],
+        ];
+        yield 'added after the other headers' => [
+            static fn (HeaderHandler $handler) => $handler->header('X-Test: 1'),
+            ['X-Test: 1', 'Content-Type: text/html; charset=UTF-8'],
+        ];
+        yield 'another type' => [
+            static fn (HeaderHandler $handler) => $handler->header('content-type: application/json'),
+            ['content-type: application/json'],
+        ];
+        yield 'text type without charset' => [
+            static fn (HeaderHandler $handler) => $handler->header('Content-Type: text/plain'),
+            ['Content-Type: text/plain;charset=UTF-8'],
+        ];
+        yield 'text type with a charset' => [
+            static fn (HeaderHandler $handler) => $handler->header('Content-Type: text/plain; charset=ISO-8859-1'),
+            ['Content-Type: text/plain; charset=ISO-8859-1'],
+        ];
+        yield 'uppercase type, compared as is by PHP' => [
+            static fn (HeaderHandler $handler) => $handler->header('Content-Type: TEXT/plain'),
+            ['Content-Type: TEXT/plain'],
+        ];
+        yield 'removed after being set' => [
+            static function (HeaderHandler $handler): void {
+                $handler->header('Content-Type: text/plain');
+                $handler->header_remove('Content-Type');
+            },
+            [],
+        ];
+        yield 'all headers removed after being set' => [
+            static function (HeaderHandler $handler): void {
+                $handler->header('Content-Type: text/plain');
+                $handler->header_remove();
+            },
+            [],
+        ];
+        yield 'removed without being set' => [
+            static fn (HeaderHandler $handler) => $handler->header_remove('Content-Type'),
+            ['Content-Type: text/html; charset=UTF-8'],
+        ];
+        yield '204' => [
+            static fn (HeaderHandler $handler) => $handler->http_response_code(204),
+            ['Content-Type: text/html; charset=UTF-8'],
+        ];
+        yield '304' => [
+            static fn (HeaderHandler $handler) => $handler->http_response_code(304),
+            [],
+        ];
+        yield 'default_mimetype empty' => [
+            static fn () => ini_set('default_mimetype', ''),
+            [],
+        ];
+        yield 'default_mimetype not a text type' => [
+            static fn () => ini_set('default_mimetype', 'application/json'),
+            ['Content-Type: application/json'],
+        ];
+        yield 'default_mimetype in uppercase' => [
+            static fn () => ini_set('default_mimetype', 'TEXT/plain'),
+            ['Content-Type: TEXT/plain; charset=UTF-8'],
+        ];
+        yield 'default_charset empty' => [
+            static fn () => ini_set('default_charset', ''),
+            ['Content-Type: text/html'],
+        ];
+        yield 'default_charset empty, text type sent' => [
+            static function (HeaderHandler $handler): void {
+                ini_set('default_charset', '');
+                $handler->header('Content-Type: text/plain');
+            },
+            ['Content-Type: text/plain'],
+        ];
+        yield 'default_charset changed after the header' => [
+            static function (HeaderHandler $handler): void {
+                $handler->header('Content-Type: text/plain');
+                ini_set('default_charset', 'ISO-8859-1');
+            },
+            ['Content-Type: text/plain;charset=UTF-8'],
+        ];
+    }
+
+    public function testDefaultContentTypeIsNotInTheListTheScriptSees(): void
+    {
+        $this->assertSame([], $this->handler->headers_list());
     }
 
     public function testProvidesStaticReasonPhrase(): void
