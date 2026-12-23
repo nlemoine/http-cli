@@ -23,6 +23,7 @@ final class ArchitectureTest extends TestCase
         'Request' => [],
         'Response' => [],
         'Runtime' => [],
+        'Server' => ['DocumentRoot', 'Request'],
     ];
 
     /**
