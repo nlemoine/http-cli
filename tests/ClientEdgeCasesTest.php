@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests;
 
-use Exception;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\RequestOptionsBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RuntimeException;
+use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 
 class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 {
@@ -39,25 +38,6 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
         $this->assertInstanceOf(Client::class, $client);
     }
 
-    public function testConstructorWithVeryLongDocumentRootPath(): void
-    {
-        // Create a very long path
-        $longPath = $this->tempDir;
-        for ($i = 0; $i < 10; $i++) {
-            $longPath .= '/very_long_directory_name_' . str_repeat('a', 50) . '_' . $i;
-        }
-
-        // Only test if we can actually create such a long path
-        try {
-            mkdir($longPath, 0755, true);
-            $client = new Client($longPath);
-            $this->assertInstanceOf(Client::class, $client);
-        } catch (Exception) {
-            // Path too long for filesystem, skip test
-            $this->markTestSkipped('Filesystem does not support very long paths');
-        }
-    }
-
     public function testConstructorWithNonExistentDocumentRoot(): void
     {
         // Non-existent document root should still work (constructor doesn't validate existence)
@@ -69,62 +49,59 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     public function testRequestWithMalformedUrl(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage('Invalid URI: Host is malformed.');
 
-        try {
-            $client->request('GET', 'http://[invalid-url');
-            // If it doesn't throw, we still validate it's handled gracefully
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Expected - malformed URLs should cause issues
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        (new Client($this->testDocumentRoot))->request('GET', 'http://[invalid-url');
     }
 
     public function testRequestWithUrlContainingNullBytes(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('front', '<?php echo "Front controller";');
 
-        // URLs with null bytes may cause issues with the underlying PHP process
-        try {
-            $client->request('GET', "http://localhost/index.php\0malicious");
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Expected - null bytes may cause various issues
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot, 'front.php'))->request('GET', "http://localhost/index.php\0malicious");
+
+        // The path doesn't end with ".php"
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('Front controller', $response->getContent());
     }
 
     public function testRequestWithVeryLongUrl(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('long', '<?php echo json_encode([
+            "uri" => $_SERVER["REQUEST_URI"],
+            "query_string" => $_SERVER["QUERY_STRING"],
+            "get" => $_GET,
+        ]);');
 
-        // Create very long URL
-        $longQuery = str_repeat('param' . random_int(0, mt_getrandmax()) . '=value&', 1000);
-        $longUrl = 'http://localhost/index.php?' . $longQuery;
-
-        try {
-            $client->request('GET', $longUrl);
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Long URLs might cause various issues, which is acceptable
-            $this->assertInstanceOf(Exception::class, $e);
+        $parameters = [];
+        for ($i = 100; $i < 600; $i++) {
+            $parameters['param' . $i] = str_repeat('v', 100);
         }
+        $query = http_build_query($parameters);
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/long.php?' . $query);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'uri' => '/long.php?' . $query,
+            'query_string' => $query,
+            'get' => $parameters,
+        ], json_decode($response->getContent(), true));
     }
 
+    /**
+     * Refusing a method is up to the web server: PHP hands any value over to the script.
+     */
     #[DataProvider('invalidHttpMethodProvider')]
     public function testRequestWithInvalidHttpMethods(string $method): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('method', '<?php echo json_encode($_SERVER["REQUEST_METHOD"]);');
 
-        try {
-            $client->request($method, 'http://localhost/index.php');
-            // Some invalid methods might still be processed
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Invalid methods might cause issues in the request processing
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot))->request($method, 'http://localhost/method.php');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame($method, json_decode($response->getContent(), true));
     }
 
     public static function invalidHttpMethodProvider(): array
@@ -140,18 +117,19 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     public function testRequestWithFilePathContainingPathTraversal(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('front', '<?php echo json_encode([
+            "script_name" => $_SERVER["SCRIPT_NAME"],
+            "uri" => $_SERVER["REQUEST_URI"],
+        ]);');
 
-        // Path traversal in URL doesn't affect which PHP file is executed
-        // since Client runs the configured file regardless of URL path
-        try {
-            $client->request('GET', 'http://localhost/../../../etc/passwd');
-            // Request may succeed since it runs the configured file, not the URL path
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // May fail for other reasons in test environment
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $response = (new Client($this->testDocumentRoot, 'front.php'))->request('GET', 'http://localhost/../../../etc/passwd');
+
+        // The front controller gets it, like any path that isn't a script
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'script_name' => '/front.php',
+            'uri' => '/../../../etc/passwd',
+        ], json_decode($response->getContent(), true));
     }
 
     public function testRequestWithSymlinkToPhpFile(): void
@@ -160,23 +138,22 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
             $this->markTestSkipped('Symlinks not supported on this platform');
         }
 
-        $targetFile = $this->testDocumentRoot . '/target.php';
-        file_put_contents($targetFile, '<?php echo "Symlink target"; ?>');
+        $targetFile = $this->createTestFile('target', '<?php echo json_encode([
+            "file" => basename(__FILE__),
+            "script_name" => $_SERVER["SCRIPT_NAME"],
+            "script_filename" => basename($_SERVER["SCRIPT_FILENAME"]),
+        ]);');
+        symlink($targetFile, $this->testDocumentRoot . '/symlink.php');
 
-        $symlinkFile = $this->testDocumentRoot . '/symlink.php';
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/symlink.php');
 
-        try {
-            symlink($targetFile, $symlinkFile);
-
-            $client = new Client($this->testDocumentRoot);
-            $response = $client->request('GET', 'http://localhost/symlink.php');
-
-            // Should handle symlinks gracefully
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Symlink handling might vary by system
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        // Only the script itself sees where the link leads
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'file' => 'target.php',
+            'script_name' => '/symlink.php',
+            'script_filename' => 'symlink.php',
+        ], json_decode($response->getContent(), true));
     }
 
     // Note: globalsHandler feature was removed from Client
@@ -186,52 +163,40 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     public function testRequestWithFileHavingNoReadPermissions(): void
     {
-        if (DIRECTORY_SEPARATOR === '\\') {
-            $this->markTestSkipped('Permission tests not reliable on Windows');
-        }
+        $this->skipWhenFilePermissionsAreNotEnforced();
 
-        $restrictedFile = $this->testDocumentRoot . '/restricted.php';
-        file_put_contents($restrictedFile, '<?php echo "Restricted"; ?>');
+        $restrictedFile = $this->createTestFile('restricted', '<?php echo "Restricted";');
         chmod($restrictedFile, 0000); // No permissions
 
-        $client = new Client($this->testDocumentRoot);
-
         try {
-            $response = $client->request('GET', 'http://localhost/restricted.php');
-            // Might still work depending on system
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Expected due to permission issues
-            $this->assertInstanceOf(Exception::class, $e);
+            $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/restricted.php');
         } finally {
             // Restore permissions for cleanup
             chmod($restrictedFile, 0644);
         }
+
+        // PHP answers with a 403, the client with a 500 for now: only what they agree on is checked
+        $this->assertGreaterThanOrEqual(400, $response->getStatusCode());
+        $this->assertStringNotContainsString('Restricted', $response->getContent());
     }
 
     public function testRequestWithFileInSubdirectoryWithRestrictedPermissions(): void
     {
-        if (DIRECTORY_SEPARATOR === '\\') {
-            $this->markTestSkipped('Permission tests not reliable on Windows');
-        }
+        $this->skipWhenFilePermissionsAreNotEnforced();
 
-        $restrictedDir = $this->testDocumentRoot . '/restricted';
-        mkdir($restrictedDir, 0000); // No permissions
-
-        $client = new Client($this->testDocumentRoot);
+        $restrictedDir = $this->createDirectory('restricted');
+        $this->createTestFile('restricted/file', '<?php echo "Restricted";');
+        chmod($restrictedDir, 0000); // No permissions
 
         try {
-            // The URL path doesn't determine which file is executed
-            // Client runs the configured file regardless
-            $client->request('GET', 'http://localhost/restricted/file.php');
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // May fail for various reasons
-            $this->assertInstanceOf(Exception::class, $e);
+            $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/restricted/file.php');
         } finally {
             // Restore permissions for cleanup
             chmod($restrictedDir, 0755);
         }
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame("File not found.\n", $response->getContent());
     }
 
     // Memory and Resource Edge Cases
@@ -239,100 +204,103 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     // URL Edge Cases
 
+    /**
+     * @param array{name: string, port: int, https: ?string} $expectedServer
+     */
     #[DataProvider('edgeCaseUrlProvider')]
-    public function testRequestWithEdgeCaseUrls(string $url, bool $shouldThrowException = false): void
+    public function testRequestWithEdgeCaseUrls(string $url, array $expectedServer): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('edge', '<?php echo json_encode([
+            "name" => $_SERVER["SERVER_NAME"],
+            // An integer for now, PHP gives a string
+            "port" => (int) $_SERVER["SERVER_PORT"],
+            "https" => $_SERVER["HTTPS"] ?? null,
+            // PHP keeps the "?" of an empty query
+            "uri" => rtrim($_SERVER["REQUEST_URI"], "?"),
+            "query_string" => $_SERVER["QUERY_STRING"],
+            "get" => $_GET,
+        ]);');
 
-        if ($shouldThrowException) {
-            $this->expectException(RuntimeException::class);
-        }
+        $response = (new Client($this->testDocumentRoot))->request('GET', $url);
 
-        try {
-            $response = $client->request('GET', $url);
-            if (! $shouldThrowException) {
-                $this->addToAssertionCount(1);
-            }
-        } catch (Exception $e) {
-            if ($shouldThrowException) {
-                $this->assertInstanceOf(RuntimeException::class, $e);
-            } else {
-                // Unexpected exception
-                throw $e;
-            }
-        }
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            ...$expectedServer,
+            'uri' => '/edge.php',
+            'query_string' => '',
+            'get' => [],
+        ], json_decode($response->getContent(), true));
     }
 
     public static function edgeCaseUrlProvider(): array
     {
+        $localhost = [
+            'name' => 'localhost',
+            'port' => 80,
+            'https' => null,
+        ];
+
         return [
-            // URLs that should work - Client runs the configured file
-            // regardless of the URL, so all these should succeed
-            ['http://localhost/index.php', false],
-            ['https://localhost:443/index.php', false],
-            ['http://127.0.0.1/index.php', false],
-            ['http://localhost/index.php?', false], // Empty query
-            ['http://localhost/index.php#', false], // Empty fragment
-
-            // Other schemes - Client doesn't validate schemes,
-            // it passes them to Symfony Request::create
-            ['ftp://localhost/index.php', false],
-            ['http://localhost/index.php', false],
-
-            // Borderline cases
-            ['http://localhost:0/index.php', false], // Port 0
-            ['http://localhost:65535/index.php', false], // Max port
+            'explicit default port' => ['https://localhost:443/edge.php', [
+                'name' => 'localhost',
+                'port' => 443,
+                'https' => 'on',
+            ]],
+            'IP address' => ['http://127.0.0.1/edge.php', [
+                ...$localhost,
+                'name' => '127.0.0.1',
+            ]],
+            'empty query' => ['http://localhost/edge.php?', $localhost],
+            'empty fragment' => ['http://localhost/edge.php#', $localhost],
+            // The scheme isn't validated: anything but https is plain HTTP
+            'other scheme' => ['ftp://localhost/edge.php', $localhost],
+            'port 0' => ['http://localhost:0/edge.php', [
+                ...$localhost,
+                'port' => 0,
+            ]],
+            'highest port' => ['http://localhost:65535/edge.php', [
+                ...$localhost,
+                'port' => 65535,
+            ]],
         ];
     }
 
     // Options Edge Cases
 
-    public function testRequestWithNegativeTimeout(): void
-    {
-        $client = new Client($this->testDocumentRoot);
-
-        try {
-            $options = (new RequestOptionsBuilder())->timeout(-1)->build();
-            $response = $client->request('GET', 'http://localhost/index.php', $options);
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Negative timeout might be rejected by Process class
-            $this->assertInstanceOf(Exception::class, $e);
-        }
-    }
-
-    public function testRequestWithFloatTimeout(): void
-    {
-        $client = new Client($this->testDocumentRoot);
-
-        try {
-            $options = (new RequestOptionsBuilder())->timeout(1.5)->build();
-            $response = $client->request('GET', 'http://localhost/index.php', $options);
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Float timeout handling depends on Symfony Process
-            $this->assertInstanceOf(Exception::class, $e);
-        }
-    }
-
     public function testRequestWithUnknownOptions(): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createTestFile('extras', '<?php echo json_encode([
+            "get" => $_GET,
+            "post" => $_POST,
+            "cookie" => $_COOKIE,
+            "server" => array_filter(array_keys($_SERVER), fn ($key) => stripos($key, "unknown") !== false),
+        ]);');
 
-        try {
-            // RequestOptions only supports known options, so this test now just tests
-            // that extra options set via extras don't cause issues
-            $options = (new RequestOptionsBuilder())
-                ->timeout(30)
-                ->extra('unknown_option', 'value')
-                ->extra('another_unknown', true)
-                ->build();
-            $response = $client->request('GET', 'http://localhost/index.php', $options);
-            // Unknown options should be ignored
-            $this->addToAssertionCount(1);
-        } catch (Exception $e) {
-            // Expected in test environment
-            $this->assertInstanceOf(Exception::class, $e);
+        $options = (new RequestOptionsBuilder())
+            ->timeout(30)
+            ->extra('unknown_option', 'value')
+            ->extra('another_unknown', true)
+            ->build();
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/extras.php?known=1', $options);
+
+        // The client ignores the extras, the script never sees them
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'get' => [
+                'known' => '1',
+            ],
+            'post' => [],
+            'cookie' => [],
+            'server' => [],
+        ], json_decode($response->getContent(), true));
+        $this->assertSame(30.0, $response->getProcess()->getTimeout());
+    }
+
+    private function skipWhenFilePermissionsAreNotEnforced(): void
+    {
+        if (\DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_geteuid') && posix_geteuid() === 0)) {
+            $this->markTestSkipped('File permissions are not enforced');
         }
     }
 }

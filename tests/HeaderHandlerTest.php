@@ -413,8 +413,16 @@ class HeaderHandlerTest extends TestCase
 
     public function testHandlesFinalCleanup(): void
     {
+        $level = ob_get_level();
+        ob_start();
+        ob_start();
+        echo 'buffered';
+
+        $this->expectOutputString('buffered');
         $this->handler->finalCleanup();
-        $this->assertTrue(true);
+
+        // The buffers opened since the handler was created are flushed, the others stay open
+        $this->assertSame($level, ob_get_level());
     }
 
     public function testThrowsWhenGettingInstanceBeforeInit(): void

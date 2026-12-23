@@ -9,10 +9,8 @@ use InvalidArgumentException;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\InheritEnvGlobalsHandler;
 use n5s\HttpCli\RequestOptions;
-use n5s\HttpCli\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\Process\Process;
 
 class ClientTest extends AbstractHttpCliTestCase
 {
@@ -74,46 +72,38 @@ class ClientTest extends AbstractHttpCliTestCase
         ];
     }
 
-    // Basic request method tests (without actual process execution)
+    // Basic request method tests
 
     #[DataProvider('urlSchemeProvider')]
-    public function testRequestMethodWithValidUrl(string $scheme): void
+    public function testRequestMethodWithValidUrl(string $scheme, ?string $https, int $port): void
     {
-        $client = new Client($this->testDocumentRoot);
+        $this->createJsonEchoFile('scheme', '[
+            "https" => $_SERVER["HTTPS"] ?? null,
+            // An integer for now, PHP gives a string
+            "port" => (int) $_SERVER["SERVER_PORT"],
+        ]');
 
-        try {
-            $response = $client->request('GET', "{$scheme}://localhost/index.php");
+        $response = (new Client($this->testDocumentRoot))->request('GET', "{$scheme}://localhost/scheme.php");
 
-            $this->assertInstanceOf(Response::class, $response);
-            // Don't test specific content since it comes from actual process execution
-            $this->assertIsInt($response->getStatusCode());
-            $this->assertIsString($response->getContent());
-        } catch (Exception $e) {
-            // In test environment, process execution might fail - that's acceptable
-            $this->assertInstanceOf(Exception::class, $e);
-        }
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame([
+            'https' => $https,
+            'port' => $port,
+        ], json_decode($response->getContent(), true));
     }
 
     public static function urlSchemeProvider(): iterable
     {
         yield 'HTTP scheme' => [
             'scheme' => 'http',
+            'https' => null,
+            'port' => 80,
         ];
         yield 'HTTPS scheme' => [
             'scheme' => 'https',
+            'https' => 'on',
+            'port' => 443,
         ];
-    }
-
-    public function testRequestMethodWithPhpExtensionUpdatesFilePath(): void
-    {
-        $customFile = $this->createTestFile('custom', '<?php echo "Custom file"; ?>');
-
-        $stubProcess = $this->createStubProcess('Custom output', 0);
-        $client = $this->createClientWithMockProcess($stubProcess);
-
-        $response = $client->request('GET', 'http://localhost/custom.php');
-
-        $this->assertInstanceOf(Response::class, $response);
     }
 
     // URL-based PHP File Routing Tests
@@ -4368,30 +4358,5 @@ class ClientTest extends AbstractHttpCliTestCase
     private function createGlobalEchoFile(string $name, string $globalName): string
     {
         return $this->createJsonEchoFile($name, '$' . $globalName);
-    }
-
-    // Helper Methods for Creating Stubs
-
-    private function createStubProcess(string $output, int $exitCode = 0): Process
-    {
-        $stubProcess = $this->createStub(Process::class);
-        $stubProcess->method('getOutput')->willReturn($output);
-        $stubProcess->method('getExitCode')->willReturn($exitCode);
-        $stubProcess->method('mustRun')->willReturnSelf();
-        $stubProcess->method('setTimeout')->willReturnSelf();
-        $stubProcess->method('setInput')->willReturnSelf();
-
-        return $stubProcess;
-    }
-
-    private function createClientWithMockProcess(
-        Process $mockProcess,
-        ?string $filePath = null,
-        ?callable $globalsHandler = null
-    ): Client {
-
-        // For now, we'll return the original client since we can't easily mock Process creation
-        // In a real scenario, we'd need to refactor the Client to use dependency injection
-        return new Client($this->testDocumentRoot, $filePath, $globalsHandler);
     }
 }

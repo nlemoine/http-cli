@@ -1043,28 +1043,28 @@ class CliHandlerTest extends AbstractHttpCliTestCase
     // on_stats Error Callback Tests
     public function testOnStatsInvokedOnException(): void
     {
-        $handler = $this->createHandler('nonexistent_file.php');
+        // The client throws for a document root that doesn't exist
+        $handler = new CliHandler(new Client($this->tempDir . '/missing-root'));
 
-        $statsReceived = null;
-        $request = new Request('GET', 'http://localhost/nonexistent_file.php');
+        $statsReceived = [];
+        $request = new Request('GET', 'http://localhost/');
         $options = [
             RequestOptions::ON_STATS => function (TransferStats $stats) use (&$statsReceived): void {
-                $statsReceived = $stats;
+                $statsReceived[] = $stats;
             },
         ];
 
-        $promise = ($handler)($request, $options);
+        $reason = ($handler)($request, $options)->otherwise(static fn (\Throwable $e): \Throwable => $e)->wait();
 
-        try {
-            $promise->wait();
-        } catch (\Exception) {
-            // Expected - file doesn't exist
-        }
-
-        // on_stats should still be called even if there's an error
-        // Note: This depends on how the handler handles the error
-        // The handler may or may not call on_stats depending on where the error occurs
-        $this->assertTrue(true); // Test passes if no exception thrown
+        $this->assertInstanceOf(RequestException::class, $reason);
+        $this->assertSame(
+            sprintf('The document root "%s/missing-root" does not exist or is not a directory.', $this->tempDir),
+            $reason->getMessage()
+        );
+        $this->assertCount(1, $statsReceived);
+        $this->assertSame($reason, $statsReceived[0]->getHandlerErrorData());
+        $this->assertSame($request, $statsReceived[0]->getRequest());
+        $this->assertNull($statsReceived[0]->getResponse());
     }
 
     // on_headers Callback Order Test
