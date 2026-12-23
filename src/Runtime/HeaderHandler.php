@@ -106,6 +106,8 @@ final class HeaderHandler implements Stringable
 
     private ?Closure $onChange = null;
 
+    private ?Closure $beforeUse = null;
+
     /**
      * Turned off for good by the first Content-Type the script sets: removing it doesn't bring the default one back.
      */
@@ -222,6 +224,8 @@ final class HeaderHandler implements Stringable
      */
     public function header(string $header, bool $replace = true, int $http_response_code = 0): void
     {
+        $this->prepare();
+
         if ($this->headersSent) {
             $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1);
             $file = $trace[0]['file'] ?? 'unknown';
@@ -296,6 +300,8 @@ final class HeaderHandler implements Stringable
      */
     public function header_remove(?string $name = null): void
     {
+        $this->prepare();
+
         if ($this->headersSent || $this->headersOutputted) {
             $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1);
             $file = $trace[0]['file'] ?? 'unknown';
@@ -324,6 +330,22 @@ final class HeaderHandler implements Stringable
     }
 
     /**
+     * Send the session cookie in place of the one sent before, as session_start() and session_regenerate_id() do. The
+     * other cookies stay.
+     *
+     * @internal
+     */
+    public function replaceSessionCookie(string $name, string $cookie): void
+    {
+        $this->headers = array_values(array_filter(
+            $this->headers,
+            static fn (string $header): bool => ! str_starts_with($header, "Set-Cookie: {$name}=")
+        ));
+
+        $this->header('Set-Cookie: ' . $cookie, false);
+    }
+
+    /**
      * Check if headers have been sent.
      */
     public function headers_sent(?string &$filename = null, ?int &$line = null): bool
@@ -349,6 +371,8 @@ final class HeaderHandler implements Stringable
      */
     public function headers_list(): array
     {
+        $this->prepare();
+
         return $this->headers;
     }
 
@@ -359,6 +383,8 @@ final class HeaderHandler implements Stringable
      */
     public function getResponseHeaders(): array
     {
+        $this->prepare();
+
         // Read at the end of the script, which may change it: Symfony empties it for a response without a body
         $contentType = (string) ini_get('default_mimetype');
 
@@ -436,6 +462,16 @@ final class HeaderHandler implements Stringable
     }
 
     /**
+     * Call a function before the headers are read or changed, to add those that PHP would have sent by then.
+     *
+     * @internal
+     */
+    public function beforeUse(Closure $callback): void
+    {
+        $this->beforeUse = $callback;
+    }
+
+    /**
      * Get the reason phrase for a status code.
      */
     public static function getReasonPhrase(int $statusCode): string
@@ -456,6 +492,13 @@ final class HeaderHandler implements Stringable
     {
         if ($this->onChange !== null) {
             ($this->onChange)();
+        }
+    }
+
+    private function prepare(): void
+    {
+        if ($this->beforeUse !== null) {
+            ($this->beforeUse)();
         }
     }
 

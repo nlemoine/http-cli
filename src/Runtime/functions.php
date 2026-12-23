@@ -13,6 +13,7 @@ use n5s\HttpCli\Runtime\UploadedFiles;
  * class directly and creates global function wrappers.
  */
 
+require_once __DIR__ . '/Cookie.php';
 require_once __DIR__ . '/HeaderHandler.php';
 require_once __DIR__ . '/UploadedFiles.php';
 

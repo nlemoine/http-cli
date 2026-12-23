@@ -68,7 +68,9 @@ use n5s\HttpCli\Runtime\UploadedFiles;
     $initialSession = $httpCliClientVars['_SESSION'] ?? [];
 
     require_once __DIR__ . '/SessionHandler.php';
-    session_set_save_handler(new SessionHandler($initialSession), false);
+    $sessionHandler = new SessionHandler($initialSession);
+    session_set_save_handler($sessionHandler, false);
+    $headerManager->beforeUse($sessionHandler->sendMissingHeaders(...));
 
     require_once __DIR__ . '/LastDestructor.php';
     require_once __DIR__ . '/ResponseMetadata.php';

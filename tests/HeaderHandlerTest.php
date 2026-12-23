@@ -100,6 +100,65 @@ class HeaderHandlerTest extends TestCase
     }
 
     /**
+     * @param callable(HeaderHandler): mixed $use
+     * @param list<string> $expectedHeaders
+     */
+    #[DataProvider('useProvider')]
+    public function testCompletesTheHeadersBeforeTheyAreUsed(callable $use, array $expectedHeaders): void
+    {
+        $isCalled = false;
+        $this->handler->beforeUse(function () use (&$isCalled): void {
+            // The added header is a use too
+            if (! $isCalled) {
+                $isCalled = true;
+                $this->handler->header('X-Added: 1');
+            }
+        });
+
+        $use($this->handler);
+
+        $this->assertTrue($isCalled);
+        $this->assertSame($expectedHeaders, $this->handler->headers_list());
+    }
+
+    /**
+     * @return iterable<string, array{callable(HeaderHandler): mixed, list<string>}>
+     */
+    public static function useProvider(): iterable
+    {
+        yield 'header' => [
+            static fn (HeaderHandler $handler) => $handler->header('X-Custom: value'),
+            ['X-Added: 1', 'X-Custom: value'],
+        ];
+        yield 'removed header' => [
+            static fn (HeaderHandler $handler) => $handler->header_remove('X-Added'),
+            [],
+        ];
+        yield 'list' => [
+            static fn (HeaderHandler $handler) => $handler->headers_list(),
+            ['X-Added: 1'],
+        ];
+        yield 'response' => [
+            static fn (HeaderHandler $handler) => $handler->getResponseHeaders(),
+            ['X-Added: 1'],
+        ];
+    }
+
+    public function testReplacesOnlyTheSessionCookie(): void
+    {
+        $this->handler->header('Set-Cookie: app=old', false);
+        $this->handler->header('Set-Cookie: app2=kept', false);
+        $this->handler->header('X-Custom: app=kept');
+
+        $this->handler->replaceSessionCookie('app', 'app=new; path=/');
+
+        $this->assertSame(
+            ['Set-Cookie: app2=kept', 'X-Custom: app=kept', 'Set-Cookie: app=new; path=/'],
+            $this->handler->headers_list()
+        );
+    }
+
+    /**
      * @param callable(HeaderHandler): void $change
      */
     #[DataProvider('changeProvider')]
