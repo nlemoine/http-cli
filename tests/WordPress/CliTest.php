@@ -9,6 +9,7 @@ use n5s\HttpCli\Response;
 use n5s\HttpCli\StaticFiles;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use n5s\HttpCli\WordPress\Cli;
+use PHPUnit\Framework\Attributes\DataProvider;
 use WpOrg\Requests\Capability;
 use WpOrg\Requests\Cookie;
 use WpOrg\Requests\Cookie\Jar as CookieJar;
@@ -1042,6 +1043,52 @@ class CliTest extends AbstractHttpCliTestCase
             'header' => 'per-request',
             'input' => 'payload',
         ], json_decode($parts[1], true));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, array<string, mixed>}>
+     */
+    public static function stringDataProvider(): iterable
+    {
+        $form = [
+            'post' => [
+                'a' => '1',
+                'b' => [
+                    'x' => 'y z',
+                ],
+            ],
+            'input' => 'a=1&b[x]=y%20z',
+        ];
+
+        // The transports of Requests send the type of a form
+        yield 'no type' => [[], $form];
+        yield 'type of a form' => [[
+            'content-type' => 'application/x-www-form-urlencoded; charset=UTF-8',
+        ], $form];
+        foreach (['content-type', 'Content-Type'] as $name) {
+            yield 'another type, ' . $name => [[
+                $name => 'text/plain',
+            ], [
+                'post' => [],
+                'input' => 'a=1&b[x]=y%20z',
+            ]];
+        }
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @param array<string, mixed> $expected
+     */
+    #[DataProvider('stringDataProvider')]
+    public function testStringDataOfAPostRequest(array $headers, array $expected): void
+    {
+        $this->createTestFile('form', '<?php echo json_encode(["post" => $_POST, "input" => file_get_contents("php://input")]);');
+
+        $response = Requests::post('http://localhost/form.php', $headers, 'a=1&b[x]=y%20z', [
+            'transport' => $this->createTransport('form.php'),
+        ]);
+
+        $this->assertSame($expected, json_decode($response->body, true));
     }
 
     public function testDataFormatQuerySendsPostDataAsQueryParameters(): void

@@ -162,7 +162,7 @@ class SymfonyToRequestOptionsAdapterTest extends TestCase
         $this->assertNull($result->body);
     }
 
-    public function testTransformFormBodyWithKeyValueContentTypeBecomesFormParams(): void
+    public function testTransformFormBodyWithKeyValueContentTypeStaysTheBody(): void
     {
         $result = $this->adapter->transform([
             'headers' => [
@@ -171,25 +171,19 @@ class SymfonyToRequestOptionsAdapterTest extends TestCase
             'body' => 'a=1&b=2',
         ]);
 
-        $this->assertSame([
-            'a' => '1',
-            'b' => '2',
-        ], $result->formParams);
-        $this->assertNull($result->body);
+        $this->assertSame('a=1&b=2', $result->body);
+        $this->assertSame([], $result->formParams);
     }
 
-    public function testTransformFormBodyWithListContentTypeBecomesFormParams(): void
+    public function testTransformFormBodyWithListContentTypeStaysTheBody(): void
     {
         $result = $this->adapter->transform([
             'headers' => ['Content-Type: application/x-www-form-urlencoded'],
             'body' => 'a=1&b=2',
         ]);
 
-        $this->assertSame([
-            'a' => '1',
-            'b' => '2',
-        ], $result->formParams);
-        $this->assertNull($result->body);
+        $this->assertSame('a=1&b=2', $result->body);
+        $this->assertSame([], $result->formParams);
     }
 
     public function testTransformListHeaderWithoutSpaceAfterColon(): void

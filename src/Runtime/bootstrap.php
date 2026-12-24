@@ -29,6 +29,12 @@ use n5s\HttpCli\Runtime\UploadedFiles;
         chdir($payload['workingDirectory']);
     }
 
+    if (is_string($payload['formBody'] ?? null)) {
+        // Silenced: above max_input_vars, a warning printed now would prevent the script from starting its session
+        @parse_str($payload['formBody'], $httpCliClientVars['_POST']);
+        error_clear_last();
+    }
+
     // Set up php://input stream wrapper before setting globals
     // This replaces the deprecated HTTP_RAW_POST_DATA global variable
     require_once __DIR__ . '/InputStream.php';

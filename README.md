@@ -260,7 +260,7 @@ Keep `allowedRoots` as narrow as you can: a symbolic link placed in the document
 | `body` | ✅ |
 | `json` | ✅ |
 | `form_params` | ✅ |
-| `multipart` | ✅ |
+| `multipart` | ✅ only in `php://input`, see [Limitations](#limitations) |
 | `auth` | ✅ |
 | `cookies` | ✅ |
 | `allow_redirects` | ✅ |
@@ -354,7 +354,8 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 - **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file. A directory is not resolved to its `index.html`.
 - **Performance**: Process spawning overhead, but no DNS resolution, TCP/SSL handshake, or network latency
 - **`$_SERVER` values**: Some values like `SERVER_SOFTWARE` will differ from Apache/nginx
-- **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would.
+- **Forms**: A body given as a string fills `$_POST` for a `POST` with a `Content-Type: application/x-www-form-urlencoded` header only, as PHP does, and `php://input` has it too. PHP's `post_max_size` is not applied. `formParams()` is different: it also fills `$_POST` for a `PUT`, a `PATCH` or a `DELETE`, and `php://input` stays empty.
+- **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would. A body already encoded as `multipart/form-data`, which is what Guzzle sends for its `multipart` option, is not parsed: the script only finds it in `php://input`, `$_POST` and `$_FILES` stay empty.
 - **Cookies**: `setcookie()` and `setrawcookie()` do what PHP does: same `Set-Cookie` header, and same errors for the names, values and options it refuses, which depend on your PHP version. The messages for a missing argument or a wrong type are a bit different. The script can still call them after it has printed something, like `header()`.
 - **Session handling**: Works but uses an in-memory handler, not file-based persistence. If the session contains an enum that your process can't autoload, `getSession()` returns an empty array.
 - **Session headers**: The session cookie and the cache headers (`session_cache_limiter()`) are those PHP sends, with the name and the parameters of your configuration. As with PHP, there is no session cookie in the response when the request already sent its ID. PHP sends it anyway when the script gives this same ID to `session_id()`, the library does not. Any ID sent in the request is accepted, even with `session.use_strict_mode`, because the session data comes from your code. If the script installs its own handler with `session_set_save_handler()`, the headers are sent when the session starts, but the cookie is not sent again if the script closes the session then starts it again with the same ID.

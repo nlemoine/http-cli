@@ -14,6 +14,7 @@ use n5s\HttpCli\Client;
 use n5s\HttpCli\Guzzle\CliHandler;
 use n5s\HttpCli\StaticFiles;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Goes through a real GuzzleHttp\Client, which merges its own configuration
@@ -210,5 +211,60 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
 
         $this->assertSame('path /hello', (string) $response->getBody());
         $this->assertSame([], $errors);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, array<mixed>}>
+     */
+    public static function rawBodyProvider(): iterable
+    {
+        yield 'form_params' => [[
+            RequestOptions::FORM_PARAMS => [
+                'name' => 'John Doe',
+                'tags' => ['a', 'b&c'],
+            ],
+        ], [
+            'post' => [
+                'name' => 'John Doe',
+                'tags' => ['a', 'b&c'],
+            ],
+            'input' => 'name=John+Doe&tags%5B0%5D=a&tags%5B1%5D=b%26c',
+            'files' => [],
+        ]];
+        yield 'body with the type of a form' => [[
+            RequestOptions::HEADERS => [
+                'content-type' => 'application/x-www-form-urlencoded; charset=UTF-8',
+            ],
+            RequestOptions::BODY => 'a=1&b=2',
+        ], [
+            'post' => [
+                'a' => '1',
+                'b' => '2',
+            ],
+            'input' => 'a=1&b=2',
+            'files' => [],
+        ]];
+        // Guzzle sends no type for this body
+        yield 'body without a type' => [[
+            RequestOptions::BODY => 'a=1',
+        ], [
+            'post' => [],
+            'input' => 'a=1',
+            'files' => [],
+        ]];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @param array<mixed> $expected
+     */
+    #[DataProvider('rawBodyProvider')]
+    public function testBodyOfAPostRequest(array $options, array $expected): void
+    {
+        $this->createTestFile('form', '<?php echo json_encode(["post" => $_POST, "input" => file_get_contents("php://input"), "files" => $_FILES]);');
+
+        $response = $this->client->post('/form.php', $options);
+
+        $this->assertSame($expected, json_decode((string) $response->getBody(), true));
     }
 }
