@@ -32,7 +32,7 @@
     "require": {
         "php": "^8.3",
         "symfony/http-foundation": "^7.4 || ^8.0",
-        "symfony/process": "^7.4 || ^8.0"
+        "symfony/process": "^7.4.13 || ^8.0.13"
     },
     "require-dev": {
         "ergebnis/composer-normalize": "^2.48",
