@@ -91,7 +91,7 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
                 'timeout' => $value !== null ? $builder->timeout((float) $value) : null,
                 'headers' => ! empty($value) ? $this->handleHeaders($builder, $value) : null,
                 'query' => ! empty($value) ? $builder->query((array) $value) : null,
-                'body' => $value !== null && $value !== '' ? $this->handleBody($builder, $value, $libraryOptions) : null,
+                'body' => $value !== null && $value !== '' ? $this->handleBody($builder, $value) : null,
                 'json' => $value !== null ? $builder->json($value) : null,
                 'auth_basic' => $value !== null ? $this->handleBasicAuth($builder, $value) : null,
                 'auth_bearer' => $value !== null ? $builder->bearerToken((string) $value) : null,
@@ -121,47 +121,9 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
         return array_keys(array_filter(self::SUPPORTED_OPTIONS));
     }
 
-    /**
-     * Handle body - converts to formParams if Content-Type is application/x-www-form-urlencoded
-     *
-     * @param array<string, mixed> $options Symfony options containing headers for content-type detection
-     */
-    private function handleBody(RequestOptionsBuilder $builder, mixed $value, array $options): void
+    private function handleBody(RequestOptionsBuilder $builder, mixed $value): void
     {
-        $contentType = $this->getContentTypeFromHeaders($options['headers'] ?? []);
-
-        // If Content-Type is form-urlencoded, parse body into form params
-        if ($contentType !== null && str_contains($contentType, 'application/x-www-form-urlencoded')) {
-            parse_str((string) $value, $formParams);
-            if (! empty($formParams)) {
-                // @phpstan-ignore argument.type (parse_str with valid query string produces string keys)
-                $builder->formParams($formParams);
-                return;
-            }
-        }
-
         $builder->body((string) $value);
-    }
-
-    /**
-     * Extract Content-Type from headers array
-     *
-     * @param array<int|string, string|list<string>> $headers Headers in indexed or key-value format
-     */
-    private function getContentTypeFromHeaders(array $headers): ?string
-    {
-        foreach ($headers as $key => $value) {
-            if (is_int($key) && is_string($value)) {
-                // Indexed format: "Content-Type: application/json"
-                if (stripos($value, 'content-type:') === 0) {
-                    return trim(substr($value, 13));
-                }
-            } elseif (is_string($key) && strcasecmp($key, 'content-type') === 0) {
-                // Key-value format
-                return is_array($value) ? $value[0] : (string) $value;
-            }
-        }
-        return null;
     }
 
     /**

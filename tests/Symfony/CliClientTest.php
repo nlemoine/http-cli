@@ -104,6 +104,86 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('john@example.com', $body['email']);
     }
 
+    /**
+     * @return iterable<string, array{string, array<string, mixed>, array<string, mixed>}>
+     */
+    public static function formBodyProvider(): iterable
+    {
+        yield 'array' => ['POST', [
+            'body' => [
+                'name' => 'John Doe',
+                'tags' => ['a', 'b'],
+            ],
+        ], [
+            'post' => [
+                'name' => 'John Doe',
+                'tags' => ['a', 'b'],
+            ],
+            'input' => 'name=John+Doe&tags%5B0%5D=a&tags%5B1%5D=b',
+        ]];
+        yield 'string with a type' => ['POST', [
+            'headers' => [
+                'content-type' => 'Application/X-WWW-Form-URLencoded; charset=UTF-8',
+            ],
+            'body' => 'a=1&b=2',
+        ], [
+            'post' => [
+                'a' => '1',
+                'b' => '2',
+            ],
+            'input' => 'a=1&b=2',
+        ]];
+        // The clients of Symfony send the type of a form
+        yield 'string without a type' => ['POST', [
+            'body' => 'a=1',
+        ], [
+            'post' => [
+                'a' => '1',
+            ],
+            'input' => 'a=1',
+        ]];
+        yield 'string with another type' => ['POST', [
+            'headers' => [
+                'Content-Type' => 'text/plain',
+            ],
+            'body' => 'a=1',
+        ], [
+            'post' => [],
+            'input' => 'a=1',
+        ]];
+        yield 'PUT' => ['PUT', [
+            'body' => [
+                'a' => '1',
+            ],
+        ], [
+            'post' => [],
+            'input' => 'a=1',
+        ]];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $expected
+     */
+    #[DataProvider('formBodyProvider')]
+    public function testFormBody(string $method, array $options, array $expected): void
+    {
+        $this->createTestFile('form', '<?php echo json_encode(["post" => $_POST, "input" => file_get_contents("php://input")]);');
+
+        $response = $this->createClient('form.php')->request($method, 'http://localhost/form.php', $options);
+
+        $this->assertSame($expected, $response->toArray());
+    }
+
+    public function testARequestWithoutABodyHasNoType(): void
+    {
+        $this->createTestFile('type', '<?php echo json_encode($_SERVER["CONTENT_TYPE"] ?? null);');
+
+        $response = $this->createClient('type.php')->request('GET', 'http://localhost/type.php');
+
+        $this->assertSame('null', $response->getContent());
+    }
+
     public function testPostRequestWithJsonBody(): void
     {
         $this->createTestFile('json', '<?php

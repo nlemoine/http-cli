@@ -53,6 +53,15 @@ final class CliClient implements HttpClientInterface
         // Reconstruct URL from parsed components (Symfony parses URLs into arrays)
         $url = is_array($parsedUrl) ? implode('', $parsedUrl) : $parsedUrl;
 
+        if (
+            is_string($processedOptions['body'] ?? null)
+            && $processedOptions['body'] !== ''
+            && ! isset($processedOptions['normalized_headers']['content-type'])
+        ) {
+            // The type the clients of Symfony send for a body that has none
+            $processedOptions['headers'][] = 'Content-Type: application/x-www-form-urlencoded';
+        }
+
         // Use adapter to transform Symfony options to RequestOptions
         $requestOptions = $this->adapter->transform($processedOptions);
 

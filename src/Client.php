@@ -9,6 +9,7 @@ use n5s\HttpCli\Runtime\RequestSuperglobal;
 use RuntimeException;
 use stdClass;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Process\Exception\ProcessFailedException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
@@ -138,6 +139,7 @@ final class Client
         $parameters = [];
         $content = null;
         $contentType = null;
+        $formBody = null;
         $uploadedFiles = [];
 
         if (! empty($options->formParams)) {
@@ -151,6 +153,17 @@ final class Client
         } elseif ($options->body !== null) {
             // Raw body content - will be available via php://input
             $content = $options->body;
+
+            if (strtoupper($method) === 'POST' && self::hasFormContentType($options->headers)) {
+                // Like PHP, which does it for POST only - will also be available in $_POST
+                // parse_str() stops at a null byte, and ";" can be one of the separators of arg_separator.input
+                $formBody = strtr($content, [
+                    "\0" => '%00',
+                    ';' => '%3B',
+                ]);
+                // What the globals handler sees. Silenced: the max_input_vars of this process is not the one that counts
+                @parse_str($formBody, $parameters);
+            }
         } elseif (! empty($options->multipart)) {
             // Multipart form data - files go to $_FILES, fields to $_POST
             [$uploadedFiles, $postFields] = $this->processMultipart($options->multipart, $temporaryFiles);
@@ -217,6 +230,16 @@ final class Client
 
         $globals = $this->getGlobals($request, $options->session);
 
+        if ($formBody !== null) {
+            if (($globals['_POST'] ?? null) === $parameters) {
+                // The script's PHP parses the form again
+                unset($globals['_POST']);
+            } else {
+                // The globals handler changed the form
+                $formBody = null;
+            }
+        }
+
         // The status, headers and session come back through this file rather than the output, so that nothing the
         // script prints can change them. tempnam() creates it readable by the current user only.
         $metadataFile = tempnam(sys_get_temp_dir(), 'http_cli_metadata_');
@@ -231,6 +254,8 @@ final class Client
         try {
             $process->setInput(serialize([
                 'globals' => $globals,
+                // Parsed there because of max_input_vars, which can have another value
+                'formBody' => $formBody,
                 'metadataFile' => $metadataFile,
                 // Not the "cwd" of the process: a relative path to the PHP binary starts from there
                 'workingDirectory' => realpath(dirname($scriptFilename)),
@@ -557,6 +582,18 @@ final class Client
         }
 
         return $globals;
+    }
+
+    /**
+     * Whether PHP would read the body as a form: the type is compared in any case and without its parameters.
+     *
+     * @param array<string, string> $headers
+     */
+    private static function hasFormContentType(array $headers): bool
+    {
+        $contentType = (new HeaderBag($headers))->get('Content-Type') ?? '';
+
+        return strtolower(substr($contentType, 0, strcspn($contentType, ';, '))) === 'application/x-www-form-urlencoded';
     }
 
     /**

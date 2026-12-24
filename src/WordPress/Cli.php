@@ -313,6 +313,11 @@ class Cli implements Transport
                     }
                 } else {
                     $builder->body((string) $data);
+
+                    if (! array_key_exists('content-type', array_change_key_case($headers))) {
+                        // The type the transports of Requests send for a string that has none
+                        $builder->header('Content-Type', 'application/x-www-form-urlencoded');
+                    }
                 }
             }
         }
