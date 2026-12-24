@@ -21,7 +21,7 @@ final class ArchitectureTest extends TestCase
         'DocumentRoot' => ['Exception'],
         'Exception' => [],
         'Request' => [],
-        'Response' => [],
+        'Response' => ['Exception', 'Request', 'Server'],
         'Runtime' => [],
         'Server' => ['DocumentRoot', 'Exception', 'Request'],
     ];

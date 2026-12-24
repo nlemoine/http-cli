@@ -75,8 +75,8 @@ final readonly class ScriptResolver
             return $this->resolveScript($documentRootRealPath, $script, implode('/', ['', ...$rest]));
         }
 
-        // The index of the document root itself is the front controller, whatever its name
-        if ($isDirectory && $segments !== []) {
+        // The front controller, whatever its name, is the index of the document root itself
+        if ($isDirectory && ($segments !== [] || $this->file === null)) {
             $segments[] = 'index.php';
 
             if (is_file($this->documentRoot . '/' . implode('/', $segments))) {

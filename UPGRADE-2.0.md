@@ -21,3 +21,15 @@ PHP 8.3 or newer is required.
 | `n5s\HttpCli\Guzzle\GuzzleToRequestOptionsAdapter` | `n5s\HttpCli\Bridge\Guzzle\GuzzleToRequestOptionsAdapter` |
 | `n5s\HttpCli\Symfony\SymfonyToRequestOptionsAdapter` | `n5s\HttpCli\Bridge\Symfony\SymfonyToRequestOptionsAdapter` |
 | `n5s\HttpCli\WordPress\WordPressToRequestOptionsAdapter` | `n5s\HttpCli\Bridge\WordPress\WordPressToRequestOptionsAdapter` |
+
+## Client
+
+An empty `documentRoot` throws an `InvalidArgumentException`. It was the current directory.
+
+`Client::send()` is new: it sends a `n5s\HttpCli\Request\Request` as it is, and runs the script with the built-in server of PHP. The constructor has three new parameters for it: `serverParams` (entries of `$_SERVER`), `env` (environment variables of PHP) and `phpOptions` (arguments of the PHP binary).
+
+## Response
+
+`getErrorOutput()` and `getReasonPhrase()` are new. `getSession()` can return `null`, when no session was given to the request. `getProcess()` throws a `LogicException` for a response of `Client::send()`.
+
+The constructor has other parameters, in another order: `statusCode`, `headers`, `content`, `session`, `errorOutput`, `reasonPhrase`, `process`. Only the first three are required.

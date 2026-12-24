@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests;
 
+use InvalidArgumentException;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Request\RequestOptionsBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -24,9 +25,10 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     public function testConstructorWithEmptyDocumentRoot(): void
     {
-        // Empty document root should still work
-        $client = new Client('');
-        $this->assertInstanceOf(Client::class, $client);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The document root must not be empty.');
+
+        new Client('');
     }
 
     public function testConstructorWithDocumentRootContainingSpecialCharacters(): void

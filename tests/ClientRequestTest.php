@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
+use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Request\RequestOptions;
 use n5s\HttpCli\Request\RequestOptionsBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -412,5 +413,26 @@ class ClientRequestTest extends AbstractHttpCliTestCase
             "query_string" => $_SERVER["QUERY_STRING"],
             "get" => $_GET,
         ]);');
+    }
+
+    public function testTheResponseHasTheErrorOutput(): void
+    {
+        $this->createTestFile('index', '<?php file_put_contents("php://stderr", "message");');
+
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/');
+
+        $this->assertSame('message', $response->getErrorOutput());
+    }
+
+    public function testAResponseWithoutAScriptHasAnEmptySession(): void
+    {
+        file_put_contents($this->testDocumentRoot . '/a.txt', 'text');
+        $client = new Client($this->testDocumentRoot, staticFiles: new StaticFiles());
+
+        $file = $client->request('get', 'http://localhost/a.txt');
+        $missing = $client->request('HEAD', 'http://localhost/missing.php');
+
+        $this->assertSame(['text', 'OK', []], [$file->getContent(), $file->getReasonPhrase(), $file->getSession()]);
+        $this->assertSame(["File not found.\n", 'Not Found', []], [$missing->getContent(), $missing->getReasonPhrase(), $missing->getSession()]);
     }
 }

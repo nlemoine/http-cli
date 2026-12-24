@@ -5,16 +5,28 @@ declare(strict_types=1);
 namespace n5s\HttpCli;
 
 use Exception;
+use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\PathSegments;
+use n5s\HttpCli\DocumentRoot\ScriptResolver;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
+use n5s\HttpCli\Exception\ScriptNotFoundException;
+use n5s\HttpCli\Exception\ScriptNotReadableException;
+use n5s\HttpCli\Exception\TransportException;
+use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Request\TransferOptions;
+use n5s\HttpCli\Request\Url;
+use n5s\HttpCli\Response\PendingResponse;
 use n5s\HttpCli\Response\Response;
 use n5s\HttpCli\Runtime\RequestSuperglobal;
+use n5s\HttpCli\Server\BuiltInServer;
+use n5s\HttpCli\Server\ServerInterface;
+use n5s\HttpCli\Server\ServerParams;
 use RuntimeException;
 use stdClass;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\HeaderBag;
-use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
 use Symfony\Component\Process\Exception\ProcessFailedException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\PhpExecutableFinder;
@@ -37,22 +49,109 @@ final class Client
 
     private readonly string $documentRoot;
 
+    /**
+     * Holds no process between two requests, but the files of the sessions that PHP keeps
+     */
+    private ?ServerInterface $server = null;
+
+    /**
+     * request() doesn't use the last three parameters.
+     *
+     * @param array<string, string|null> $serverParams Entries of $_SERVER for every request, which win over the ones made
+     *                                                 from it. Null removes one.
+     * @param array<string, string|false> $env Environment variables of PHP, on top of the ones of the current process.
+     *                                         False removes one.
+     * @param list<string> $phpOptions Arguments for the PHP binary, such as ['-d', 'memory_limit=256M']
+     */
     public function __construct(
         string $documentRoot,
         private readonly ?string $file = 'index.php',
         private readonly ?GlobalsHandler $globalsHandler = null,
         private ?string $phpExecutable = null,
         private readonly ?StaticFiles $staticFiles = null,
+        private readonly array $serverParams = [],
+        private readonly array $env = [],
+        private readonly array $phpOptions = [],
     ) {
-        $documentRoot = rtrim($documentRoot, '/\\');
-
-        if ($documentRoot !== '' && preg_match('#^(?:[/\\\\]|[A-Za-z]:)#', $documentRoot) !== 1) {
-            // Relative to the directory of the caller, while the script runs in its own one. A directory that doesn't
-            // exist is reported by the request.
-            $documentRoot = realpath($documentRoot) ?: $documentRoot;
+        if ($documentRoot === '') {
+            throw new InvalidArgumentException('The document root must not be empty.');
         }
 
-        $this->documentRoot = $documentRoot;
+        if (preg_match('#^(?:[/\\\\]|[A-Za-z]:)#', $documentRoot) !== 1) {
+            // Relative to the directory of the caller, while the script runs in its own one. A directory that doesn't
+            // exist is reported by the request.
+            $documentRoot = realpath($documentRoot) ?: (getcwd() ?: '.') . DIRECTORY_SEPARATOR . $documentRoot;
+        }
+
+        $documentRoot = rtrim($documentRoot, '/\\');
+
+        // The root of a filesystem keeps its separator: without it, PHP would take it for the current directory
+        $this->documentRoot = preg_match('#^(?:[A-Za-z]:)?$#D', $documentRoot) === 1 ? $documentRoot . DIRECTORY_SEPARATOR : $documentRoot;
+    }
+
+    /**
+     * Send a request to the script it names, or to the front controller, and wait for the whole response.
+     *
+     * A missing script gives a 404, and one that can't be read a 403: PHP is not started for them, nor for a static file.
+     *
+     * @throws InvalidArgumentException When PHP would refuse the request
+     * @throws TransportException When PHP can't be started, takes too long or gives no valid response
+     * @throws RuntimeException When the document root doesn't exist
+     */
+    public function send(Request $request, TransferOptions $options = new TransferOptions()): Response
+    {
+        return $this->start($request, $options)->getResponse();
+    }
+
+    /**
+     * Start a request without waiting for its response. The ones that a client has started progress together, each time
+     * one of them is waited for.
+     *
+     * When PHP is not needed, the response is already there, and the callbacks have been called when this method returns.
+     *
+     * @internal
+     *
+     * @throws InvalidArgumentException When PHP would refuse the request
+     * @throws TransportException When PHP can't be started. Some systems only tell it later, with the response.
+     * @throws RuntimeException When the document root doesn't exist
+     */
+    public function start(Request $request, TransferOptions $options = new TransferOptions()): PendingResponse
+    {
+        $path = Url::parse($request->url)->path;
+        $resolver = new ScriptResolver($this->documentRoot, $this->file);
+
+        try {
+            $script = $resolver->resolvePath($path);
+
+            if ($script === null) {
+                $response = $this->serveStaticFile($request->method, $path, $options->session);
+
+                if ($response !== null) {
+                    return PendingResponse::fromResponse($response, $options);
+                }
+
+                // Without a front controller, a path that names nothing is a missing file, as for a web server
+                $script = $this->file === null ? throw new ScriptNotFoundException($path) : $resolver->resolveFile();
+            }
+        } catch (ScriptNotFoundException|ScriptNotReadableException $e) {
+            // Not with the message of the exception, which holds the path of the request
+            [$statusCode, $reasonPhrase, $content] = $e instanceof ScriptNotFoundException
+                ? [404, 'Not Found', "File not found.\n"]
+                : [403, 'Forbidden', "Access denied.\n"];
+
+            return PendingResponse::fromResponse(new Response(
+                statusCode: $statusCode,
+                headers: ['Content-Type: text/plain; charset=UTF-8'],
+                content: $request->method === 'HEAD' ? '' : $content,
+                session: $options->session,
+                reasonPhrase: $reasonPhrase,
+            ), $options);
+        }
+
+        $server = $this->server ??= new BuiltInServer($this->documentRoot, $this->getPhpExecutable(), $this->phpOptions, $this->env);
+        $serverParams = ServerParams::fromRequest($request, $script, $this->documentRoot, $this->serverParams);
+
+        return PendingResponse::fromConnection($server->start($request, $script, $serverParams, $options), $server);
     }
 
     /**
@@ -74,7 +173,7 @@ final class Client
             $script = $this->resolveScript(ltrim($path, '/'));
         } else {
             // Like a web server: a file that exists is served before the front controller gets the request
-            $staticResponse = is_string($path) ? $this->serveStaticFile($method, $path) : null;
+            $staticResponse = is_string($path) ? $this->serveStaticFile(strtoupper($method), $path, [], $this->neverStartedProcess()) : null;
 
             if ($staticResponse !== null) {
                 return $staticResponse;
@@ -94,6 +193,8 @@ final class Client
                 statusCode: 404,
                 headers: ['Content-Type: text/plain; charset=UTF-8'],
                 content: "File not found.\n",
+                session: [],
+                reasonPhrase: 'Not Found',
                 process: $this->neverStartedProcess(),
             );
         }
@@ -175,7 +276,7 @@ final class Client
             $contentType = 'multipart/form-data';
         }
 
-        $request = Request::create(
+        $request = SymfonyRequest::create(
             uri: $url,
             method: $method,
             parameters: $parameters,
@@ -308,8 +409,9 @@ final class Client
             statusCode: $statusCode,
             headers: $headers,
             content: $output,
+            session: $session,
+            errorOutput: $process->getErrorOutput(),
             process: $process,
-            session: $session
         );
     }
 
@@ -317,13 +419,12 @@ final class Client
      * Answer a request for a static file of the document root, without starting PHP.
      *
      * @param string $path Path of the request URL
+     * @param array<string, mixed>|null $session The one of the response: no script changes it
      * @return Response|null Null when static files are not enabled, or when this request isn't one for a file they
      *                       serve: the front controller then gets it, as it always did
      */
-    private function serveStaticFile(string $method, string $path): ?Response
+    private function serveStaticFile(string $method, string $path, ?array $session, ?Process $process = null): ?Response
     {
-        $method = strtoupper($method);
-
         if ($this->staticFiles === null || ! in_array($method, ['GET', 'HEAD'], true)) {
             return null;
         }
@@ -365,7 +466,9 @@ final class Client
             statusCode: 200,
             headers: $headers,
             content: $content,
-            process: $this->neverStartedProcess(),
+            session: $session,
+            reasonPhrase: 'OK',
+            process: $process,
         );
     }
 
@@ -559,10 +662,10 @@ final class Client
      *     _REQUEST?: array<mixed>,
      * }
      */
-    private function getGlobals(Request $request, array $sessionData = []): array
+    private function getGlobals(SymfonyRequest $request, array $sessionData = []): array
     {
         // Update QUERY_STRING in server array based on current query parameters
-        $request->server->set('QUERY_STRING', Request::normalizeQueryString(http_build_query($request->query->all(), '', '&')));
+        $request->server->set('QUERY_STRING', SymfonyRequest::normalizeQueryString(http_build_query($request->query->all(), '', '&')));
 
         $globals = [
             '_ENV' => [],

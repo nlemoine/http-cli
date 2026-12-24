@@ -366,7 +366,8 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
 
         $this->assertScript('/probe.php', '', $resolver->resolvePath('/probe.php'));
         $this->assertScript('/sub/index.php', '', $resolver->resolvePath('/sub/'));
-        $this->assertNull($resolver->resolvePath('/'));
+        $this->assertScript('/index.php', '', $resolver->resolvePath('/'));
+        $this->assertNull($resolver->resolvePath('/some/pretty/url'));
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('No file to execute');
