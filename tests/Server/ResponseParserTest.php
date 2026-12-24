@@ -267,4 +267,65 @@ final class ResponseParserTest extends TestCase
         yield '204' => ['GET', 204];
         yield '304' => ['GET', 304];
     }
+
+    /**
+     * @param list<string> $headers
+     */
+    #[DataProvider('provideCgiHeads')]
+    public function testParsesTheHeadOfACgiResponse(string $head, int $statusCode, string $reasonPhrase, array $headers): void
+    {
+        foreach ([
+            $head . "\r\nbody" => 1,
+            $head . "\r\n\r\n\r\nbody" => 1,
+            $head . "\r\nbody " => 65536,
+        ] as $response => $size) {
+            $parser = new ResponseParser('GET', isStatusLineOptional: true);
+            $body = implode('', array_map($parser->parse(...), str_split($response, $size)));
+            $parser->finish();
+
+            $this->assertSame(substr($response, strlen($head) + 2), $body);
+            $this->assertSame($statusCode, $parser->getStatusCode());
+            $this->assertSame($reasonPhrase, $parser->getReasonPhrase());
+            $this->assertSame($headers, $parser->getHeaders());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, int, string, list<string>}>
+     */
+    public static function provideCgiHeads(): iterable
+    {
+        yield 'no status' => ["X-A: 1\r\nX-B: 2\r\n", 200, 'OK', ['X-A: 1', 'X-B: 2']];
+        yield 'no header' => ['', 200, 'OK', []];
+        yield 'status first' => ["Status: 404 Not Found\r\nX-A: 1\r\n", 404, 'Not Found', ['X-A: 1']];
+        yield 'status after' => ["X-A: 1\r\nstatus:404\r\nX-B: 2\r\n", 404, '', ['X-A: 1', 'X-B: 2']];
+        yield 'status only' => ["Status: 999 All good\r\n", 999, 'All good', []];
+        yield 'status line' => ["HTTP/1.1 201 Created\r\nX-A: 1\r\n", 201, 'Created', ['X-A: 1']];
+        // The built-in server writes them itself, not php-cgi
+        yield 'headers of the built-in server' => ["Host: a\r\nConnection: close\r\n", 200, 'OK', ['Host: a', 'Connection: close']];
+    }
+
+    #[TestWith(["Status: 404 Not Found\r\nStatus: 200 OK\r\n"])]
+    #[TestWith(["HTTP/1.1 200 OK\r\nStatus: 200 OK\r\n"])]
+    #[TestWith(["Status: 99\r\n"])]
+    #[TestWith(["Status: 1000\r\n"])]
+    #[TestWith(["Status: 2000 OK\r\n"])]
+    #[TestWith(["Status: OK\r\n"])]
+    #[TestWith(["Status:\r\n"])]
+    #[TestWith(["HTTP/1.1 OK\r\n"])]
+    public function testRefusesAnInvalidCgiStatus(string $head): void
+    {
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage('PHP sent an invalid status');
+
+        (new ResponseParser('GET', isStatusLineOptional: true))->parse($head . "\r\n");
+    }
+
+    public function testRefusesAnInvalidCgiHeader(): void
+    {
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage('PHP sent an invalid header line.');
+
+        (new ResponseParser('GET', isStatusLineOptional: true))->parse("foo\r\n\r\n");
+    }
 }

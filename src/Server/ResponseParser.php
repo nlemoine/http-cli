@@ -7,7 +7,7 @@ namespace n5s\HttpCli\Server;
 use n5s\HttpCli\Exception\TransportException;
 
 /**
- * Parses the response of the built-in server while it arrives. The script writes it: nothing in it is trusted.
+ * Parses the response of a server while it arrives. The script writes it: nothing in it is trusted.
  *
  * @internal
  */
@@ -41,9 +41,11 @@ final class ResponseParser
 
     /**
      * @param string $method Method of the request
+     * @param bool $isStatusLineOptional Whether it is a CGI response: the status is then in a Status header, 200 without one
      */
     public function __construct(
         private readonly string $method,
+        private readonly bool $isStatusLineOptional = false,
     ) {
     }
 
@@ -56,7 +58,8 @@ final class ResponseParser
     {
         if ($this->statusCode === null) {
             $this->head .= $data;
-            $length = strpos($this->head, "\r\n\r\n");
+            // The empty line is the first one when a CGI response has no header
+            [$length, $endLength] = str_starts_with($this->head, "\r\n") ? [0, 2] : [strpos($this->head, "\r\n\r\n"), 4];
 
             if (($length === false ? strlen($this->head) : $length) > self::MAX_HEAD_SIZE) {
                 throw new TransportException(sprintf('PHP sent more than %d bytes of headers.', self::MAX_HEAD_SIZE));
@@ -66,7 +69,7 @@ final class ResponseParser
                 return '';
             }
 
-            $data = substr($this->head, $length + 4);
+            $data = substr($this->head, $length + $endLength);
             $this->parseHead(substr($this->head, 0, $length));
         }
 
@@ -131,17 +134,20 @@ final class ResponseParser
 
     private function parseHead(string $head): void
     {
-        [$statusLine, $headers] = explode("\r\n", $head, 2) + [
-            1 => '',
-        ];
+        if ($this->isStatusLineOptional) {
+            [$statusLine, $lines] = self::splitCgiHead($head);
+        } else {
+            [$statusLine, $headers] = explode("\r\n", $head, 2) + [
+                1 => '',
+            ];
+            $lines = self::splitLines((string) preg_replace(self::SERVER_HEADERS, '', $headers));
+        }
 
         // The script can write this line itself, with header('HTTP/2 404')
         if (preg_match('#^HTTP/\d(?:\.\d)? ([1-9]\d\d)(?: ([^\r\n\0]*))?$#D', $statusLine, $matches) !== 1) {
             throw new TransportException('PHP sent an invalid status line.');
         }
 
-        $headers = (string) preg_replace(self::SERVER_HEADERS, '', $headers);
-        $lines = $headers === '' ? [] : explode("\r\n", $headers);
         $lengths = [];
 
         foreach ($lines as $line) {
@@ -166,5 +172,36 @@ final class ResponseParser
 
             $this->remainingLength = (int) $lengths[0];
         }
+    }
+
+    /**
+     * @return array{string, list<string>} The status line and the header lines
+     */
+    private static function splitCgiHead(string $head): array
+    {
+        $lines = self::splitLines($head);
+        $statuses = array_values(preg_grep('/^Status:/i', $lines) ?: []);
+
+        // php-cgi writes a status line instead of the header with cgi.rfc2616_headers, that a script can set
+        if (str_starts_with($lines[0] ?? '', 'HTTP/')) {
+            $statuses[] = array_shift($lines);
+        }
+
+        if (count($statuses) > 1) {
+            throw new TransportException('PHP sent an invalid status: there is more than one.');
+        }
+
+        return [
+            (string) preg_replace('/^Status:[ \t]*/i', 'HTTP/1.1 ', $statuses[0] ?? 'HTTP/1.1 200 OK'),
+            array_values(preg_grep('/^Status:/i', $lines, PREG_GREP_INVERT) ?: []),
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function splitLines(string $lines): array
+    {
+        return $lines === '' ? [] : explode("\r\n", $lines);
     }
 }
