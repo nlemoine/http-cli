@@ -95,15 +95,10 @@ final class CliTransport implements HttpClientInterface
     public function select(float $timeout): void
     {
         $clients = [];
-        $pendingResponses = [];
+        $pendingResponses = $this->getPendingResponses();
 
-        foreach ($this->responses as $reference) {
-            $pendingResponse = $reference->get();
-
-            if ($pendingResponse !== null && ! $pendingResponse->isTerminated()) {
-                $pendingResponses[] = $pendingResponse;
-                $clients[spl_object_id($pendingResponse->client)] = $pendingResponse;
-            }
+        foreach ($pendingResponses as $pendingResponse) {
+            $clients[spl_object_id($pendingResponse->client)] = $pendingResponse;
         }
 
         // Waiting for a request moves all the ones of its client
@@ -114,6 +109,24 @@ final class CliTransport implements HttpClientInterface
         foreach ($pendingResponses as $pendingResponse) {
             $pendingResponse->update();
         }
+    }
+
+    /**
+     * @return list<PendingMockResponse> The ones that are not over
+     */
+    private function getPendingResponses(): array
+    {
+        $pendingResponses = [];
+
+        foreach ($this->responses as $reference) {
+            $pendingResponse = $reference->get();
+
+            if ($pendingResponse !== null && ! $pendingResponse->isTerminated()) {
+                $pendingResponses[] = $pendingResponse;
+            }
+        }
+
+        return $pendingResponses;
     }
 
     /**
@@ -131,11 +144,8 @@ final class CliTransport implements HttpClientInterface
             $this->select(0.01);
             $isRunning = false;
 
-            foreach ($this->responses as $reference) {
-                $pendingResponse = $reference->get();
-                $isRunning = $isRunning || ($pendingResponse !== null
-                    && ! $pendingResponse->isTerminated()
-                    && self::getTime() - $pendingResponse->getLastActivityTime() < $pendingResponse->timeout);
+            foreach ($this->getPendingResponses() as $pendingResponse) {
+                $isRunning = $isRunning || self::getTime() - $pendingResponse->getLastActivityTime() < $pendingResponse->timeout;
             }
         } while ($isRunning);
     }
@@ -168,6 +178,7 @@ final class CliTransport implements HttpClientInterface
             // PendingResponse only returns before that when its own request is over
             $wait = 0.01;
             $maxTimeout = 0.0;
+            $waitingClients = [];
 
             foreach ($runningResponses as $id => $response) {
                 $pendingResponse = ($this->responses[$response] ?? null)?->get();
@@ -181,6 +192,20 @@ final class CliTransport implements HttpClientInterface
                 } else {
                     $lastActivityTime = max($lastActivityTime, $pendingResponse->getLastActivityTime());
                     $maxTimeout = max($maxTimeout, $timeout ?? $pendingResponse->timeout);
+
+                    if ($timeout === null && ! $pendingResponse->isStarted()) {
+                        $waitingClients[spl_object_id($pendingResponse->client)] = true;
+                    }
+                }
+            }
+
+            // The time without any output only counts once PHP is started: before that, a response follows the ones that
+            // run. A silent script goes on after its timeout as long as somebody holds its response, and would block the
+            // ones that wait.
+            foreach ($waitingClients === [] ? [] : $this->getPendingResponses() as $pendingResponse) {
+                if ($pendingResponse->isStarted() && isset($waitingClients[spl_object_id($pendingResponse->client)])) {
+                    $lastActivityTime = max($lastActivityTime, $pendingResponse->getLastActivityTime());
+                    $maxTimeout = max($maxTimeout, $pendingResponse->timeout);
                 }
             }
 

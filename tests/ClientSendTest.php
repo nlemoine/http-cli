@@ -309,6 +309,47 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         $this->assertSame('a', $first->getResponse()->getContent());
     }
 
+    #[TestWith([null, 6])]
+    #[TestWith([2, 2])]
+    public function testTheRequestsAboveTheLimitWaitForTheirTurn(?int $maxHostConnections, int $limit): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $client = $maxHostConnections === null ? new Client($this->testDocumentRoot) : new Client($this->testDocumentRoot, maxHostConnections: $maxHostConnections);
+        $responses = array_map(static fn (int $n): PendingResponse => $client->start(new Request('GET', '/?n=' . $n)), range(0, 11));
+
+        $this->assertNotNull($responses[$limit - 1]->getStartTime());
+        $this->assertNull($responses[$limit]->getStartTime());
+        foreach (array_reverse($responses, true) as $n => $response) {
+            $this->assertSame((string) $n, $response->getResponse()->getContent());
+        }
+        $this->assertRanInTurn($limit, 12);
+    }
+
+    #[TestWith([0])]
+    #[TestWith([-1])]
+    public function testTheLimitIsAtLeastOne(int $maxHostConnections): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The maximum number of connections must be at least 1.');
+
+        new Client($this->testDocumentRoot, maxHostConnections: $maxHostConnections);
+    }
+
+    public function testAResponseThatNobodyWaitsForLosesItsTurn(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $client = new Client($this->testDocumentRoot, maxHostConnections: 1);
+        $first = $client->start(new Request('GET', '/?n=0'));
+        $dropped = $client->start(new Request('GET', '/?n=dropped'));
+        $last = $client->start(new Request('GET', '/?n=1'));
+
+        unset($dropped);
+
+        $this->assertSame('1', $last->getResponse()->getContent());
+        $this->assertSame('0', $first->getResponse()->getContent());
+        $this->assertRanInTurn(1, 2);
+    }
+
     public function testAResponseDoesNotNeedItsClient(): void
     {
         $this->createTestFile('index', '<?php echo "ok";');

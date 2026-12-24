@@ -28,6 +28,8 @@ An empty `documentRoot` throws an `InvalidArgumentException`. It was the current
 
 `Client::send()` is new: it sends a `n5s\HttpCli\Request\Request` as it is, and runs the script with the built-in server of PHP. The constructor has three new parameters for it: `serverParams` (entries of `$_SERVER`), `env` (environment variables of PHP) and `phpOptions` (arguments of the PHP binary).
 
+The adapters run several requests at the same time. A client runs 6 PHP processes at once, and the other requests wait for their turn, which doesn't count in their timeout. The new parameter `maxHostConnections` changes this number.
+
 ## Response
 
 `getErrorOutput()` and `getReasonPhrase()` are new. `getSession()` can return `null`, when no session was given to the request. `getProcess()` throws a `LogicException` for a response of `Client::send()`.

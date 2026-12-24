@@ -79,6 +79,15 @@ final class PendingResponse
     }
 
     /**
+     * @return float|null When PHP was started for the request, in seconds on the clock of hrtime(). Null when it waits for
+     *                    its turn, and once the response was read.
+     */
+    public function getStartTime(): ?float
+    {
+        return $this->response instanceof Connection ? $this->response->getStartTime() : null;
+    }
+
+    /**
      * Move every request of the client until this one is over.
      *
      * @param float|null $seconds Seconds to wait at most, 0 to only move what can be. Null to wait for the end.

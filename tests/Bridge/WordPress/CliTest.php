@@ -948,6 +948,80 @@ class CliTest extends AbstractHttpCliTestCase
         $this->assertSame(['together', 'together', 'together'], array_column($responses, 'body'));
     }
 
+    public function testTheRequestsAboveTheLimitOfTheClientWaitForTheirTurn(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $requests = array_map(static fn (int $n): array => [
+            'url' => 'http://localhost/?n=' . $n,
+            // Nobody gets its response, but it has its turn too
+            'options' => [
+                'blocking' => $n !== 5,
+            ],
+        ], range(0, 11));
+
+        $responses = Requests::request_multiple($requests, [
+            'transport' => new Cli(new Client($this->testDocumentRoot, maxHostConnections: 3)),
+        ]);
+
+        // Requests takes "0" for an empty body
+        $this->assertSame(['', '1', '2', '3', '4', '', '6', '7', '8', '9', '10', '11'], array_column($responses, 'body'));
+        $this->assertRanInTurn(3, 12);
+    }
+
+    /**
+     * The limit is longer than a request, and shorter than all of them.
+     */
+    public function testTheTimeoutDoesNotCountTheWait(): void
+    {
+        $this->createTestFile('index', '<?php usleep(500000); echo "ok";');
+
+        $responses = Requests::request_multiple(array_fill(0, 9, [
+            'url' => 'http://localhost/',
+        ]), [
+            'timeout' => 4,
+            'transport' => new Cli(new Client($this->testDocumentRoot, maxHostConnections: 1)),
+        ]);
+
+        $this->assertSame(array_fill(0, 9, 'ok'), array_column($responses, 'body'));
+    }
+
+    /**
+     * Requests sends the next one from this hook when a response is a redirect.
+     */
+    public function testAHookCanSendAnotherRequestWhateverTheLimit(): void
+    {
+        $this->failAfter(60);
+        $this->createTestFile('index', '<?php echo $_GET["n"];');
+        $options = [
+            'transport' => new Cli(new Client($this->testDocumentRoot, maxHostConnections: 1)),
+        ];
+        $hooks = new Hooks();
+        $inner = [];
+        foreach (['request.progress', 'cli.after_send'] as $name) {
+            $hooks->register($name, static function () use ($name, $options, &$inner): void {
+                $inner[$name] = Requests::get('http://localhost/?n=inner', [], $options)->body;
+            });
+        }
+
+        $responses = Requests::request_multiple([
+            [
+                'url' => 'http://localhost/?n=1',
+                'options' => [
+                    'hooks' => $hooks,
+                ],
+            ],
+            [
+                'url' => 'http://localhost/?n=2',
+            ],
+        ], $options);
+
+        $this->assertSame(['1', '2'], array_column($responses, 'body'));
+        $this->assertSame([
+            'request.progress' => 'inner',
+            'cli.after_send' => 'inner',
+        ], $inner);
+    }
+
     /**
      * As the cURL transport, that tells the end of each request when it happens. The responses are in the order of the
      * requests all the same.

@@ -48,12 +48,18 @@ final class PendingMockResponse implements ResponseInterface
 
     private float $totalTime = 0.0;
 
+    /**
+     * Seconds that the previous requests have taken, without the wait for their turns
+     */
+    private float $duration = 0.0;
+
     private float $lastActivityTime = 0.0;
 
     /**
      * @param float $timeout Seconds without anything received. CliTransport applies it: any response that Symfony waits
      *                       for at the same time counts.
-     * @param float $maxDuration Seconds for the request and the ones of its redirects, 0 for no limit
+     * @param float $maxDuration Seconds for the request and the ones of its redirects, without the wait for their turns.
+     *                           0 for no limit.
      * @param bool $isDecoded Whether a compressed body is given as the script has written it before its compression
      */
     public function __construct(
@@ -81,6 +87,14 @@ final class PendingMockResponse implements ResponseInterface
         return $this->response === null;
     }
 
+    /**
+     * Whether PHP is started for the current request: the client can make it wait for its turn
+     */
+    public function isStarted(): bool
+    {
+        return $this->response?->getStartTime() !== null;
+    }
+
     public function wait(float $seconds): void
     {
         $this->response?->wait($seconds);
@@ -94,6 +108,9 @@ final class PendingMockResponse implements ResponseInterface
         if ($this->response === null || ! $this->response->isTerminated()) {
             return;
         }
+
+        $time = self::getTime();
+        $this->duration += $time - ($this->response->getStartTime() ?? $time);
 
         try {
             $response = $this->response->getResponse();
@@ -135,7 +152,7 @@ final class PendingMockResponse implements ResponseInterface
      */
     public function getLastActivityTime(): float
     {
-        return $this->lastActivityTime;
+        return max($this->lastActivityTime, $this->response?->getStartTime() ?? 0.0);
     }
 
     public function getStatusCode(): int
@@ -193,19 +210,19 @@ final class PendingMockResponse implements ResponseInterface
     private function start(Request $request): void
     {
         $this->content = '';
-        $this->lastActivityTime = hrtime(true) / 1e9;
+        $this->lastActivityTime = self::getTime();
         // Not $this: a callback that holds what holds the request would keep PHP running
         $content = &$this->content;
         $lastActivityTime = &$this->lastActivityTime;
         $this->response = $this->client->start($request, new TransferOptions(
             // What is left of it can't be 0, which means no limit
-            timeout: $this->maxDuration > 0.0 ? max(0.001, $this->maxDuration - (microtime(true) - $this->startTime)) : 0.0,
+            timeout: $this->maxDuration > 0.0 ? max(0.001, $this->maxDuration - $this->duration) : 0.0,
             onHeaders: static function () use (&$lastActivityTime): void {
-                $lastActivityTime = hrtime(true) / 1e9;
+                $lastActivityTime = self::getTime();
             },
             onBody: static function (string $data) use (&$content, &$lastActivityTime): void {
                 $content .= $data;
-                $lastActivityTime = hrtime(true) / 1e9;
+                $lastActivityTime = self::getTime();
             },
         ));
     }
@@ -238,5 +255,10 @@ final class PendingMockResponse implements ResponseInterface
         }
 
         return $decoded;
+    }
+
+    private static function getTime(): float
+    {
+        return hrtime(true) / 1e9;
     }
 }

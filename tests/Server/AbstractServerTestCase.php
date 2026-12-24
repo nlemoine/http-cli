@@ -29,12 +29,12 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         return $this->testDocumentRoot;
     }
 
-    protected function start(BuiltInServer $server, Request $request, TransferOptions $options = new TransferOptions()): Connection
+    protected function start(BuiltInServer $server, Request $request, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
         $resolver = new ScriptResolver($this->getDocumentRoot(), 'index.php');
         $script = $resolver->resolvePath(Url::parse($request->url)->path) ?? $resolver->resolveFile();
 
-        return $server->start($request, $script, ServerParams::fromRequest($request, $script, $this->getDocumentRoot()), $options);
+        return $server->start($request, $script, ServerParams::fromRequest($request, $script, $this->getDocumentRoot()), $options, $maxHostConnections);
     }
 
     protected function wait(BuiltInServer $server, Connection ...$connections): void

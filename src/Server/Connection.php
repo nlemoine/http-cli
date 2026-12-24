@@ -44,7 +44,7 @@ final class Connection
      */
     private const array TRANSFER_HEADERS = ['content-length', 'transfer-encoding', 'expect'];
 
-    private readonly float $startTime;
+    private ?float $startTime = null;
 
     private float $lastActivityTime;
 
@@ -95,7 +95,7 @@ final class Connection
         string $secret,
         private readonly TransferOptions $options,
     ) {
-        $this->startTime = $this->lastActivityTime = self::getTime();
+        $this->lastActivityTime = self::getTime();
         $this->response = new ResponseParser($request->method);
 
         if (is_string($request->body)) {
@@ -114,6 +114,22 @@ final class Connection
                 strlen($this->buffer)
             ));
         }
+    }
+
+    /**
+     * PHP is started for the request: its timeout counts from now on.
+     */
+    public function startTimer(): void
+    {
+        $this->startTime = self::getTime();
+    }
+
+    /**
+     * @return float|null In seconds, on the clock of hrtime(). Null when PHP is not started yet.
+     */
+    public function getStartTime(): ?float
+    {
+        return $this->startTime;
     }
 
     /**
@@ -283,7 +299,7 @@ final class Connection
     {
         $timeout = $this->options->timeout;
 
-        if ($timeout > 0.0 && self::getTime() - $this->startTime > $timeout) {
+        if ($timeout > 0.0 && $this->startTime !== null && self::getTime() - $this->startTime > $timeout) {
             throw new TimeoutException(sprintf('The request took more than %s seconds.', $timeout));
         }
 

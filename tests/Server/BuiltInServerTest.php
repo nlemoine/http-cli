@@ -98,11 +98,192 @@ final class BuiltInServerTest extends AbstractServerTestCase
             PHP);
         mkdir($this->tempDir . '/started');
         $server = $this->createServer();
-        $connections = array_map(fn (int $n): Connection => $this->start($server, new Request('GET', '/?n=' . $n)), [1, 2, 3]);
+        $connections = array_map(fn (int $n): Connection => $this->start($server, new Request('GET', '/?n=' . $n), maxHostConnections: 3), [1, 2, 3]);
 
         $this->wait($server, ...$connections);
 
         $this->assertSame(['13', '23', '33'], array_map(static fn (Connection $connection): string => $connection->getContent(), $connections));
+    }
+
+    public function testTheOtherRequestsWaitForTheirTurn(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $server = $this->createServer();
+        $connections = array_map(fn (int $n): Connection => $this->start($server, new Request('GET', '/?n=' . $n), maxHostConnections: 3), range(0, 11));
+
+        // The last one moves the others
+        $this->wait($server, ...array_reverse($connections));
+
+        $this->assertSame(array_map(strval(...), range(0, 11)), array_map(static fn (Connection $connection): string => $connection->getContent(), $connections));
+        $this->assertRanInTurn(3, 12);
+    }
+
+    /**
+     * Each limit is longer than a request, and shorter than all of them.
+     */
+    public function testTheTimeoutsDoNotCountTheWait(): void
+    {
+        $this->createTestFile('index', '<?php usleep(500000); echo "ok";');
+        $server = $this->createServer();
+        $options = new TransferOptions(timeout: 4.0, idleTimeout: 4.0);
+        $connections = array_map(fn (): Connection => $this->start($server, new Request('GET', '/'), $options, 1), range(1, 9));
+
+        $this->assertNotNull($connections[0]->getStartTime());
+        $this->assertNull($connections[8]->getStartTime());
+        $this->wait($server, ...$connections);
+
+        foreach ($connections as $connection) {
+            $this->assertSame('ok', $connection->getContent());
+        }
+    }
+
+    /**
+     * They hold the variables and the session of the script, and there can be many of them.
+     */
+    public function testTheFilesOfARequestAreWrittenWhenItHasItsTurn(): void
+    {
+        $this->createTestFile('index', '<?php session_start(); echo $_SESSION["n"], count(glob(dirname(ini_get("upload_tmp_dir")) . "/*/context")), count(glob(dirname(ini_get("upload_tmp_dir")) . "/*", GLOB_ONLYDIR));');
+        $server = $this->createServer();
+        $connections = array_map(fn (int $n): Connection => $this->start($server, new Request('GET', '/'), new TransferOptions(session: [
+            'n' => $n,
+        ]), 1), [1, 2, 3]);
+
+        $this->wait($server, ...$connections);
+
+        // No context left, since the script has started, then its own directory and the one of the sessions of PHP
+        $this->assertSame(['102', '202', '302'], array_map(static fn (Connection $connection): string => $connection->getContent(), $connections));
+    }
+
+    public function testARequestThatReachesItsTimeoutGivesItsPlace(): void
+    {
+        $this->createTestFile('index', '<?php if (isset($_GET["slow"])) { sleep(30); } echo "ok";');
+        $server = $this->createServer();
+        $slow = $this->start($server, new Request('GET', '/?slow'), new TransferOptions(timeout: 0.5), 1);
+        $connection = $this->start($server, new Request('GET', '/'), maxHostConnections: 1);
+
+        $this->wait($server, $connection);
+
+        $this->assertTimeout($slow, isIdle: false);
+        $this->assertSame('ok', $connection->getContent());
+    }
+
+    /**
+     * It would wait forever: its own request goes on only when it returns.
+     */
+    #[DataProvider('provideCallbacks')]
+    public function testACallbackCanWaitForAnotherRequestWhateverTheLimit(Closure $createOptions): void
+    {
+        $this->createTestFile('index', '<?php echo $_GET["n"];');
+        $server = $this->createServer();
+        $waiting = $inner = null;
+        $connection = $this->start($server, new Request('GET', '/?n=1'), $createOptions(function () use ($server, &$inner): void {
+            $inner = $this->start($server, new Request('GET', '/?n=3'), maxHostConnections: 1);
+
+            for ($end = microtime(true) + 20; ! $inner->isClosed() && microtime(true) < $end;) {
+                $server->select(1.0);
+            }
+
+            $server->stop($inner);
+        }), 1);
+        $waiting = $this->start($server, new Request('GET', '/?n=2'), maxHostConnections: 1);
+
+        $this->wait($server, $connection);
+
+        // In their order: the one of the callback is the last
+        $this->assertTrue($waiting->isClosed());
+        $this->assertSame('2', $waiting->getContent());
+        $this->assertSame('3', $inner?->getContent());
+        $this->assertSame(200, $connection->getStatusCode());
+    }
+
+    public function testStopsARequestThatWaits(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $server = $this->createServer();
+        $connections = array_map(fn (string $n): Connection => $this->start($server, new Request('GET', '/?n=' . $n), maxHostConnections: 1), ['0', 'stopped', '1']);
+
+        $server->stop($connections[1]);
+
+        $this->assertTrue($connections[1]->isClosed());
+        $this->wait($server, ...$connections);
+        $this->assertRanInTurn(1, 2);
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage('The request was canceled.');
+        $connections[1]->getContent();
+    }
+
+    /**
+     * The place is free, but not for the last one.
+     */
+    public function testARequestDoesNotTakeTheTurnOfAnother(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $server = $this->createServer();
+        $stopped = $this->start($server, new Request('GET', '/?n=stopped'), maxHostConnections: 1);
+        $first = $this->start($server, new Request('GET', '/?n=0'), maxHostConnections: 1);
+        $server->stop($stopped);
+        $second = $this->start($server, new Request('GET', '/?n=1'), maxHostConnections: 1);
+
+        $this->assertNull($second->getStartTime());
+        $this->wait($server, $second, $first);
+
+        $this->assertRanInTurn(1, 2);
+    }
+
+    /**
+     * Neither here nor for the others.
+     */
+    public function testAnErrorOfARequestThatHasWaitedComesWithItsResponse(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $this->markTestSkipped('Windows does not rename the current directory of a process');
+        }
+
+        $this->createTestFile('index', '<?php touch(dirname(__DIR__) . "/started"); while (! file_exists(dirname(__DIR__) . "/renamed")) { usleep(1000); clearstatcache(); } echo "ok";');
+        $server = $this->createServer();
+        $connections = array_map(fn (): Connection => $this->start($server, new Request('GET', '/'), maxHostConnections: 1), range(1, 3));
+        while (! is_file($this->tempDir . '/started') && ! $connections[0]->isClosed()) {
+            $server->select(0.1);
+        }
+        // PHP needs it to start
+        rename($this->testDocumentRoot, $this->tempDir . '/renamed');
+
+        $this->wait($server, ...$connections);
+
+        rename($this->tempDir . '/renamed', $this->testDocumentRoot);
+        touch($this->tempDir . '/renamed');
+        $this->assertSame('ok', $connections[0]->getContent());
+        $this->assertSame('ok', $this->send($server, new Request('GET', '/'))->getContent());
+        foreach ([1, 2] as $i) {
+            try {
+                $connections[$i]->getContent();
+                $this->fail('PHP can not start');
+            } catch (ConnectException $e) {
+                $this->assertStringStartsWith('Could not start PHP: ', $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * It would take the time of the processor for nothing.
+     */
+    public function testARequestThatWaitsForItsTurnIsNotLookedAtMoreOften(): void
+    {
+        $this->createTestFile('index', '<?php if (isset($_GET["first"])) { sleep(2); } echo "ok";');
+        $server = $this->createServer();
+        $first = $this->start($server, new Request('GET', '/?first'), maxHostConnections: 1);
+        $other = $this->start($server, new Request('GET', '/'), maxHostConnections: 1);
+        while ($first->getSocket() === null && ! $first->isClosed()) {
+            $server->select(1.0);
+        }
+
+        for ($count = 0; ! $first->isClosed(); $count++) {
+            $server->select(1.0);
+        }
+
+        // Every 10 ms for two seconds, not every millisecond
+        $this->assertLessThan(600, $count);
+        $server->stop($other);
     }
 
     public function testStartAndSelectDoNotWaitForTheScript(): void
@@ -1004,6 +1185,22 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->start($this->createServer(), new Request('GET', '/', [['X-A', str_repeat('a', 100_000)]]));
     }
 
+    public function testRefusesAtOnceARequestThatWouldWait(): void
+    {
+        $this->createTestFile('index', '<?php echo "ok";');
+        $server = $this->createServer();
+        $connection = $this->start($server, new Request('GET', '/'), maxHostConnections: 1);
+
+        try {
+            $this->start($server, new Request('GET', '/', [['X-A', str_repeat('a', 100_000)]]), maxHostConnections: 1);
+            $this->fail('PHP would refuse the request');
+        } catch (InvalidArgumentException) {
+            $this->wait($server, $connection);
+        }
+
+        $this->assertSame('ok', $connection->getContent());
+    }
+
     public function testALongUrl(): void
     {
         $this->createTestFile('index', '<?php echo md5($_GET["a"]), " ", md5($_SERVER["REQUEST_URI"]), " ", md5($_SERVER["QUERY_STRING"]);');
@@ -1117,6 +1314,29 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $this->assertNothingIsLeft();
         $this->assertDirectoryDoesNotExist(dirname((string) file_get_contents($this->tempDir . '/directory')));
+    }
+
+    public function testARequestThatWaitsLeavesNothingWhenTheCallerEnds(): void
+    {
+        $this->createTestFile('index', '<?php if (isset($_GET["waits"])) { touch(dirname(__DIR__) . "/run"); } ' . self::REMEMBER . ' sleep(30);');
+
+        $output = $this->runCaller(<<<'PHP'
+            $connections = [];
+            foreach (['/', '/?waits'] as $url) {
+                $connections[] = $server->start(new n5s\HttpCli\Request\Request('GET', $url), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []), 1);
+            }
+            while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $connections[0]->isClosed()) {
+                $server->select(0.1);
+            }
+            unset($server);
+            gc_collect_cycles();
+            echo json_encode([$connections[0]->isClosed(), $connections[1]->isClosed()]);
+            PHP)->getOutput();
+
+        $this->assertSame('[true,true]', $output);
+        $this->assertNothingIsLeft();
+        $this->assertDirectoryDoesNotExist(dirname((string) file_get_contents($this->tempDir . '/directory')));
+        $this->assertFileDoesNotExist($this->tempDir . '/run');
     }
 
     /**
@@ -1272,6 +1492,43 @@ final class BuiltInServerTest extends AbstractServerTestCase
             PHP)->getOutput();
 
         $this->assertSame("copy null\nThe request belongs to the process that has started it.\nok {\"a\":1}\n", $output);
+    }
+
+    /**
+     * The script would run twice.
+     */
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testACopyOfTheCallerDoesNotStartTheRequestsThatWait(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+
+        $output = $this->runCaller(<<<'PHP'
+            $start = static fn (int $n) => $server->start(new n5s\HttpCli\Request\Request('GET', '/?n=' . $n), $script, [], maxHostConnections: 1);
+            $wait = static function ($connection) use ($server): string {
+                try {
+                    while (! $connection->isClosed()) {
+                        $server->select(1.0);
+                    }
+                    return $connection->getContent() . "\n";
+                } catch (n5s\HttpCli\Exception\TransportException $e) {
+                    return $e->getMessage() . "\n";
+                }
+            };
+            $connections = [$start(0), $start(1)];
+            $id = pcntl_fork();
+            if ($id === 0) {
+                echo $wait($connections[1]), json_encode($connections[1]->getStartTime()), "\n", $wait($start(2));
+                exit;
+            }
+            pcntl_waitpid($id, $status);
+            echo $wait($connections[1]);
+            PHP)->getOutput();
+
+        $this->assertSame("The request belongs to the process that has started it.\nnull\n2\n1\n", $output);
+        $log = file($this->tempDir . '/log', FILE_IGNORE_NEW_LINES) ?: [];
+        sort($log);
+        $this->assertSame(['end 0', 'end 1', 'end 2', 'start 0', 'start 1', 'start 2'], $log);
     }
 
     #[RequiresPhpExtension('pcntl')]
