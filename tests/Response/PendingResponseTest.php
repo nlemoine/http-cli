@@ -13,6 +13,7 @@ use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Response\PendingResponse;
 use n5s\HttpCli\Response\Response;
 use n5s\HttpCli\Server\Connection;
+use n5s\HttpCli\Server\HttpConnection;
 use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -295,7 +296,7 @@ final class PendingResponseTest extends TestCase
 
     private static function createConnection(TransferOptions $options = new TransferOptions()): Connection
     {
-        return new Connection(new Request('GET', '/'), 'secret', $options);
+        return new HttpConnection(new Request('GET', '/'), 'secret', $options);
     }
 
     private static function getException(PendingResponse $pending): ?Throwable

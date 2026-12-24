@@ -62,21 +62,7 @@ use n5s\HttpCli\Runtime\ArraySessionHandler;
 
     if (isset($context['session']) && function_exists('session_set_save_handler')) {
         require __DIR__ . '/ArraySessionHandler.php';
-
-        // With session.auto_start, PHP has already started a session in its own files, and no longer accepts a handler.
-        // Started again, it keeps its ID and the cookie that goes with it.
-        $isStarted = session_status() === PHP_SESSION_ACTIVE;
-
-        if ($isStarted) {
-            session_abort();
-        }
-
-        // Without the shutdown function: PHP writes the session after the ones of the script, as it does with its files
-        session_set_save_handler(new ArraySessionHandler($context['session']), false);
-
-        if ($isStarted) {
-            session_start();
-        }
+        ArraySessionHandler::register($context['session']);
     }
 
     if (function_exists('stream_wrapper_register') && function_exists('stream_wrapper_unregister')) {

@@ -31,6 +31,27 @@ final class ArraySessionHandler implements SessionHandlerInterface, SessionIdInt
         $this->processId = self::getProcessId();
     }
 
+    /**
+     * @param string $file As for the constructor
+     */
+    public static function register(string $file): void
+    {
+        // With session.auto_start, PHP has already started a session in its own files, and no longer accepts a handler.
+        // Started again, it keeps its ID and the cookie that goes with it.
+        $isStarted = session_status() === PHP_SESSION_ACTIVE;
+
+        if ($isStarted) {
+            session_abort();
+        }
+
+        // Without the shutdown function: PHP writes the session after the ones of the script, as it does with its files
+        session_set_save_handler(new self($file), false);
+
+        if ($isStarted) {
+            session_start();
+        }
+    }
+
     public function open(string $path, string $name): bool
     {
         return true;
