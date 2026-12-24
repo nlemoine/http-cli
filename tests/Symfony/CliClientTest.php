@@ -306,6 +306,17 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('Bearer my-token-123', $body['authorization']);
     }
 
+    public function testAuthBasicFillsTheVariablesOfPhp(): void
+    {
+        $this->createTestFile('auth', '<?php echo json_encode([$_SERVER["PHP_AUTH_USER"] ?? null, $_SERVER["PHP_AUTH_PW"] ?? null]);');
+
+        $response = $this->createClient('auth.php')->request('GET', 'http://localhost/auth.php', [
+            'auth_basic' => ['user', 'pa:ss'],
+        ]);
+
+        $this->assertSame('["user","pa:ss"]', $response->getContent());
+    }
+
     // Cookies Tests
     public function testCookiesAreSent(): void
     {

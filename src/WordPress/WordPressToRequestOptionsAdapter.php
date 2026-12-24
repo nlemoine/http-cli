@@ -8,6 +8,7 @@ use n5s\HttpCli\OptionsAdapterInterface;
 use n5s\HttpCli\RequestOptions;
 use n5s\HttpCli\RequestOptionsBuilder;
 use n5s\HttpCli\UnsupportedFeatureException;
+use WpOrg\Requests\Auth\Basic;
 use WpOrg\Requests\Cookie;
 use WpOrg\Requests\Cookie\Jar;
 
@@ -135,10 +136,17 @@ final class WordPressToRequestOptionsAdapter implements OptionsAdapterInterface
     /**
      * Handle authentication option
      *
-     * @param array{0: string, 1: string}|mixed $value Auth credentials
+     * @param Basic|array{0: string, 1: string}|mixed $value Auth credentials
      */
     private function handleAuth(RequestOptionsBuilder $builder, mixed $value): void
     {
+        if ($value instanceof Basic) {
+            // What Requests makes of the array before it calls the transport
+            $builder->basicAuth((string) $value->user, (string) $value->pass);
+
+            return;
+        }
+
         if (! is_array($value) || count($value) < 2) {
             return;
         }

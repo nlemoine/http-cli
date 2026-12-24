@@ -212,6 +212,15 @@ final class Client
             $request->headers->set('Authorization', 'Bearer ' . $options->bearerToken);
         }
 
+        // PHP reads the credentials in the header. Request::create() has set those of the URL, which the header given by
+        // the caller replaces
+        foreach (['PHP_AUTH_USER', 'PHP_AUTH_PW'] as $name) {
+            $request->server->remove($name);
+            $request->headers->remove($name);
+        }
+
+        $request->server->add(self::parseAuthorizationHeader($request->headers->get('Authorization') ?? ''));
+
         // Apply User-Agent if provided and not already set by user
         if (is_string($options->userAgent) && ! isset($options->headers['User-Agent'])) {
             $request->headers->set('User-Agent', $options->userAgent);
@@ -589,6 +598,40 @@ final class Client
         }
 
         return $globals;
+    }
+
+    /**
+     * The variables PHP itself sets from an Authorization header. AUTH_TYPE and REMOTE_USER come from the web server.
+     *
+     * @return array<string, string>
+     */
+    private static function parseAuthorizationHeader(string $header): array
+    {
+        if (strncasecmp($header, 'Digest ', 7) === 0) {
+            return [
+                'PHP_AUTH_DIGEST' => substr($header, 7),
+            ];
+        }
+
+        if (strncasecmp($header, 'Basic ', 6) !== 0) {
+            return [];
+        }
+
+        // PHP ignores the characters that are not base64, and stops at a null byte
+        [$credentials] = explode("\0", (string) base64_decode(substr($header, 6)));
+
+        if (! str_contains($credentials, ':')) {
+            return [];
+        }
+
+        [$user, $password] = explode(':', $credentials, 2);
+
+        // PHP leaves out an empty password, but not an empty user
+        return [
+            'PHP_AUTH_USER' => $user,
+        ] + ($password === '' ? [] : [
+            'PHP_AUTH_PW' => $password,
+        ]);
     }
 
     /**

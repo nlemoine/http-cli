@@ -235,6 +235,34 @@ class CliTest extends AbstractHttpCliTestCase
         $this->assertStringContainsString($expected, $response);
     }
 
+    /**
+     * Requests turns the array into an object before it calls the transport.
+     */
+    public function testBasicAuthWithRequests(): void
+    {
+        $this->createTestFile('auth', '<?php echo json_encode([$_SERVER["PHP_AUTH_USER"] ?? null, $_SERVER["PHP_AUTH_PW"] ?? null]);');
+
+        $response = Requests::get('http://localhost/auth.php', [], [
+            'auth' => ['user', 'pa:ss'],
+            'transport' => $this->createTransport('auth.php'),
+        ]);
+
+        $this->assertSame('["user","pa:ss"]', $response->body);
+    }
+
+    public function testAuthorizationHeaderFillsTheVariablesOfPhp(): void
+    {
+        $this->createTestFile('auth', '<?php echo json_encode([$_SERVER["PHP_AUTH_USER"] ?? null, $_SERVER["PHP_AUTH_PW"] ?? null]);');
+
+        $response = Requests::get('http://localhost/auth.php', [
+            'Authorization' => 'Basic ' . base64_encode('user:abcd efgh'),
+        ], [
+            'transport' => $this->createTransport('auth.php'),
+        ]);
+
+        $this->assertSame('["user","abcd efgh"]', $response->body);
+    }
+
     // Cookies Tests
     public function testCookiesArray(): void
     {
