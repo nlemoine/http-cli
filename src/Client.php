@@ -383,7 +383,7 @@ final class Client
         // was, then opened as it is.
         clearstatcache(true);
 
-        $documentRootRealPath = realpath($this->documentRoot);
+        $documentRootRealPath = RealPath::resolve($this->documentRoot);
 
         if ($documentRootRealPath === false || ! is_dir($documentRootRealPath)) {
             throw new RuntimeException(sprintf('The document root "%s" does not exist or is not a directory.', $this->documentRoot));
@@ -468,7 +468,7 @@ final class Client
 
         $relativePath = implode('/', $segments);
         $scriptFilename = $this->documentRoot . '/' . $relativePath;
-        $realPath = realpath($scriptFilename);
+        $realPath = RealPath::resolve($scriptFilename);
 
         if (
             $realPath === false

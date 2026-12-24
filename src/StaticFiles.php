@@ -174,7 +174,7 @@ final readonly class StaticFiles
         }
 
         $requestedPath = $documentRootRealPath . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $segments);
-        $realPath = realpath($requestedPath);
+        $realPath = RealPath::resolve($requestedPath);
 
         if ($realPath === false || ! is_file($realPath)) {
             return null;
@@ -222,7 +222,7 @@ final readonly class StaticFiles
         $roots = [$documentRootRealPath];
 
         foreach ($this->allowedRoots as $allowedRoot) {
-            $realPath = realpath($allowedRoot);
+            $realPath = RealPath::resolve($allowedRoot);
 
             if ($realPath === false || ! is_dir($realPath)) {
                 throw new RuntimeException(sprintf('The allowed root "%s" does not exist or is not a directory.', $allowedRoot));
