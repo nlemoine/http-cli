@@ -466,7 +466,7 @@ class CliResponseTest extends TestCase
             $statusCode,
             $headers,
             $content,
-            $this->createStubProcess()
+            process: $this->createStubProcess()
         );
     }
 }

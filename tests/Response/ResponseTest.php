@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Response;
 
+use LogicException;
 use n5s\HttpCli\Response\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -153,6 +154,32 @@ class ResponseTest extends TestCase
         );
 
         $this->assertEquals('', $response->getContent());
+    }
+
+    public function testTheOtherParts(): void
+    {
+        $response = new Response(404, [], '', [
+            'a' => 1,
+        ], 'error', 'Not Found', $this->mockProcess);
+
+        $this->assertSame([
+            'a' => 1,
+        ], $response->getSession());
+        $this->assertSame('error', $response->getErrorOutput());
+        $this->assertSame('Not Found', $response->getReasonPhrase());
+        $this->assertSame($this->mockProcess, $response->getProcess());
+    }
+
+    public function testTheOtherPartsAreOptional(): void
+    {
+        $response = new Response(200, [], '');
+
+        $this->assertNull($response->getSession());
+        $this->assertSame('', $response->getErrorOutput());
+        $this->assertSame('', $response->getReasonPhrase());
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Only a response of Client::request() has a process.');
+        $response->getProcess();
     }
 
     // Content Type Tests

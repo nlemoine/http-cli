@@ -8,6 +8,7 @@ use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Server\ServerParams;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class ServerParamsTest extends TestCase
@@ -123,5 +124,16 @@ final class ServerParamsTest extends TestCase
         $this->assertSame('request', $params['123']);
         $this->assertSame('/index.php', $params['SCRIPT_NAME']);
         $this->assertCount(16, $params);
+    }
+
+    #[TestWith(['/'])]
+    #[TestWith(['C:\\'])]
+    public function testTheRootOfAFilesystemKeepsItsSeparator(string $documentRoot): void
+    {
+        $params = ServerParams::fromRequest(new Request('GET', '/a.php/b'), new Script('/a.php', '/a.php', '/b'), $documentRoot);
+
+        $this->assertSame($documentRoot, $params['DOCUMENT_ROOT']);
+        $this->assertSame(rtrim($documentRoot, '/\\') . '/a.php', $params['SCRIPT_FILENAME']);
+        $this->assertSame(rtrim($documentRoot, '/\\') . '/b', $params['PATH_TRANSLATED']);
     }
 }
