@@ -56,6 +56,9 @@ final readonly class Client
             // Relative to the directory of the caller, while the script runs in its own one. A directory that doesn't
             // exist is reported by the request.
             $documentRoot = realpath($documentRoot) ?: (getcwd() ?: '.') . DIRECTORY_SEPARATOR . $documentRoot;
+        } elseif (preg_match('#[/\\\\]\.\.?(?:[/\\\\]|$)#D', $documentRoot) === 1) {
+            // As in __DIR__ . '/../public': PHP refuses to run a script with such a path over FastCGI
+            $documentRoot = realpath($documentRoot) ?: $documentRoot;
         }
 
         $documentRoot = rtrim($documentRoot, '/\\');
