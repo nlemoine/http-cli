@@ -21,8 +21,6 @@ final class ServerParamsTest extends TestCase
         $this->assertSame([
             ...[
                 'REQUEST_METHOD' => 'GET',
-                'REQUEST_URI' => '/',
-                'QUERY_STRING' => '',
                 'REQUEST_SCHEME' => 'http',
                 'HTTPS' => null,
                 'SERVER_NAME' => 'localhost',
@@ -50,8 +48,6 @@ final class ServerParamsTest extends TestCase
 
         yield 'root' => [new Request('GET', '/'), $index, []];
         yield 'http URL with a query' => [new Request('GET', 'http://example.com/a?b'), $index, [
-            'REQUEST_URI' => '/a?b',
-            'QUERY_STRING' => 'b',
             'SERVER_NAME' => 'example.com',
         ]];
         yield 'https URL' => [new Request('GET', 'https://example.com'), $index, [
@@ -80,15 +76,10 @@ final class ServerParamsTest extends TestCase
                 'SERVER_NAME' => 'example.com',
             ],
         ];
-        yield 'empty query' => [new Request('GET', 'http://localhost/a?#f'), $index, [
-            'REQUEST_URI' => '/a?',
-        ]];
         yield 'path info' => [
             new Request('GET', '/sub/a%20b.php/c%20d/?e=1'),
             new Script('/srv/public/sub/a b.php', '/sub/a b.php', '/c d/'),
             [
-                'REQUEST_URI' => '/sub/a%20b.php/c%20d/?e=1',
-                'QUERY_STRING' => 'e=1',
                 'SCRIPT_NAME' => '/sub/a b.php',
                 'SCRIPT_FILENAME' => '/srv/public/sub/a b.php',
                 'PATH_INFO' => '/c d/',
@@ -131,14 +122,6 @@ final class ServerParamsTest extends TestCase
         $this->assertSame('test', $params['APP_ENV']);
         $this->assertSame('request', $params['123']);
         $this->assertSame('/index.php', $params['SCRIPT_NAME']);
-        $this->assertCount(18, $params);
-    }
-
-    public function testTheQueryStringIsTheOneOfTheTarget(): void
-    {
-        $params = ServerParams::fromRequest(new Request('GET', '/a?b c=é?d'), new Script('/a.php', '/a.php'), '');
-
-        $this->assertSame('/a?b%20c=%C3%A9?d', $params['REQUEST_URI']);
-        $this->assertSame('b%20c=%C3%A9?d', $params['QUERY_STRING']);
+        $this->assertCount(16, $params);
     }
 }
