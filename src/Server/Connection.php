@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Server;
 
 use InvalidArgumentException;
 use LogicException;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
@@ -116,7 +117,7 @@ final class Connection
     }
 
     /**
-     * @throws TransportException
+     * @throws ConnectException
      */
     public function open(int $port): void
     {
@@ -124,7 +125,7 @@ final class Connection
         $socket = @stream_socket_client('tcp://127.0.0.1:' . $port, $errorCode, $errorMessage, 5, STREAM_CLIENT_CONNECT, stream_context_create());
 
         if ($socket === false) {
-            throw new TransportException(sprintf('Could not connect to PHP: %s', $errorMessage));
+            throw new ConnectException(sprintf('Could not connect to PHP: %s', $errorMessage));
         }
 
         stream_set_blocking($socket, false);
