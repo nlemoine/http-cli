@@ -63,4 +63,16 @@ final readonly class Url
             $parts[1] ?? null,
         );
     }
+
+    /**
+     * The Authorization header that an HTTP client sends for the user and the password of a URL. Null without them.
+     */
+    public function getAuthorization(): ?string
+    {
+        if ($this->userInfo === null) {
+            return null;
+        }
+
+        return 'Basic ' . base64_encode(rawurldecode($this->userInfo) . (str_contains($this->userInfo, ':') ? '' : ':'));
+    }
 }

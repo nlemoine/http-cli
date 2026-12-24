@@ -145,13 +145,7 @@ final class RequestFactory
             return 'Bearer ' . $options->bearerToken;
         }
 
-        $userInfo = Url::parse($url)->userInfo;
-
-        if ($userInfo === null) {
-            return null;
-        }
-
-        return 'Basic ' . base64_encode(rawurldecode($userInfo) . (str_contains($userInfo, ':') ? '' : ':'));
+        return Url::parse($url)->getAuthorization();
     }
 
     /**
