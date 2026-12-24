@@ -314,4 +314,15 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
             'a=%2541; a=2',
         ], json_decode((string) $response->getBody(), true));
     }
+
+    public function testBasicAuth(): void
+    {
+        $this->createTestFile('auth', '<?php echo json_encode([$_SERVER["PHP_AUTH_USER"] ?? null, $_SERVER["PHP_AUTH_PW"] ?? null]);');
+
+        $response = $this->client->get('/auth.php', [
+            RequestOptions::AUTH => ['user', 'pa:ss'],
+        ]);
+
+        $this->assertSame('["user","pa:ss"]', (string) $response->getBody());
+    }
 }
