@@ -119,11 +119,30 @@ use n5s\HttpCli\Client;
 
 $cliClient = new Client('/path/to/your/app');
 
-Requests::set_transport([Cli::class]);
-Cli::setClient($cliClient);
-
 // Use WordPress Requests as normal
-$response = Requests::get('/api/users');
+$response = Requests::get('http://localhost/api/users', [], [
+    'transport' => new Cli($cliClient),
+]);
+```
+
+Requests can also create the transport itself, from the name of the class. Give it the client first:
+
+```php
+Cli::setDefaultClient($cliClient);
+
+$response = Requests::get('http://localhost/api/users', [], [
+    'transport' => Cli::class,
+]);
+```
+
+`Requests::add_transport(Cli::class)` works too, but Requests takes the first transport that can be used, and its own ones come first.
+
+In WordPress, use the hook that runs before each request, after `Cli::setDefaultClient()`:
+
+```php
+add_action('requests-requests.before_request', function (&$url, &$headers, &$data, &$type, &$options) {
+    $options['transport'] = Cli::class;
+}, 10, 5);
 ```
 
 ## Request Options
@@ -306,19 +325,34 @@ Keep `allowedRoots` as narrow as you can: a symbolic link placed in the document
 
 | Option | Supported |
 |--------|-----------|
-| `timeout` | ✅ |
+| `timeout` | ✅ at least one second, as with cURL |
 | `useragent` | ✅ |
 | `redirects` | ✅ |
 | `follow_redirects` | ✅ |
-| `auth` | ✅ |
+| `auth` | ✅ also in `request_multiple()`, where the cURL transport doesn't send it |
 | `cookies` | ✅ |
+| `data_format` | ✅ |
+| `filename` | ✅ |
+| `max_bytes` | ✅ |
+| `blocking` | ✅ `false` waits for the end of the script, see [below](#behavioral-differences) |
+| `hooks` | ✅ see below |
+| `complete` | ✅ |
 | `connect_timeout` | ❌ ignored |
+| `protocol_version` | ❌ ignored |
 | `proxy` | ❌ ignored |
 | `verify` | ❌ ignored |
 | `verifyname` | ❌ ignored |
-| `filename` | ❌ |
-| `hooks` | ❌ |
-| `max_bytes` | ❌ |
+
+The requests of `Requests::request_multiple()` run at the same time, each one with its own PHP, and all of them start at once. PHP gives up a large response that nobody reads for ten seconds: a `complete` callback or a hook that takes longer can make the other requests fail.
+
+The hooks of Requests work, except the ones of its own transports: from `curl.*` and `fsockopen.*`, only `fsockopen.after_headers` is called. The transport has its own hooks:
+
+| Hook | Arguments |
+|------|-----------|
+| `cli.before_request` | `&$url`, `&$headers`, `&$data`, `&$options` |
+| `cli.before_send` | `&$request`, the `n5s\HttpCli\Request\Request` to send |
+| `cli.after_send` | `$response`, a `n5s\HttpCli\Response\Response`. Its `getErrorOutput()` has the messages of `error_log()`. |
+| `cli.after_request` | `&$headers`, the whole response as a string, and `&$info` |
 
 ## Limitations
 
@@ -348,6 +382,7 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 
     The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started. The `index.php` of a directory is the exception: `file` gets the request instead.
 - **Host**: The host of the URL only fills `$_SERVER`, every request is answered from your document root. When the HTTP client follows a redirect to another site, that site is never contacted, your document root answers instead. Guzzle and WordPress Requests follow redirects, and so do Symfony's `HttpBrowser` and decorators such as `NoPrivateNetworkHttpClient`.
+- **WordPress Requests without `blocking`**: With `'blocking' => false`, as WordPress does for `wp-cron.php`, Requests doesn't want the response. The script still runs to its end before the call returns, because PHP stops with the request. The `timeout` option is ignored, the limit is 60 seconds. If the script fails or takes longer, the caller is not told. An exception is only thrown when PHP can't start or refuses the request.
 - **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, even when `display_errors` is on, where PHP under a web server keeps the `200`. If the script had already set another status, it is kept, except after an uncaught exception, which always returns a `500`.
 - **Shutdown functions and destructors**: A fatal error there returns a `500` too, and a status or a header set there is kept, even if the script has already printed something. A fatal error in an output callback is only detected if the script flushes the buffer itself, not if PHP does it after the destructors. `exit(255)` in a destructor returns a `500`, because it looks like a fatal error.
 - **`Content-Type`**: The client only sees a type sent with `header()`. When PHP sets it internally, as `SoapServer` does, that type is lost and the response says `text/html`. In this case, send it from the script too: `header('Content-Type: text/xml; charset=utf-8')`.

@@ -17,7 +17,7 @@ final class ArchitectureTest extends TestCase
      * Folders of `src/`, with the other folders and the classes of the root each one can use.
      */
     private const array DEPENDENCIES = [
-        'Bridge' => ['Client', 'OptionsAdapterInterface', 'Request', 'Response', 'UnsupportedFeatureException'],
+        'Bridge' => ['Client', 'Exception', 'OptionsAdapterInterface', 'Request', 'Response', 'UnsupportedFeatureException'],
         'DocumentRoot' => ['Exception'],
         'Exception' => [],
         'Request' => [],
