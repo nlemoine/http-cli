@@ -147,8 +147,7 @@ final class SessionHandler implements SessionHandlerInterface, SessionIdInterfac
         $this->lastId = $id;
         $name = (string) session_name();
 
-        // PHP 8.2 accepts a name with these characters, then warns and starts the session without a cookie
-        if (! filter_var(ini_get('session.use_cookies'), FILTER_VALIDATE_BOOL) || strpbrk($name, "=,;.[ \t\r\n\013\014") !== false) {
+        if (! filter_var(ini_get('session.use_cookies'), FILTER_VALIDATE_BOOL)) {
             return;
         }
 

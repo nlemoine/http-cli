@@ -16,7 +16,7 @@ final class ArchitectureTest extends TestCase
     /**
      * Folders of `src/`, with the other folders and the classes of the root each one can use.
      */
-    private const DEPENDENCIES = [
+    private const array DEPENDENCIES = [
         'Bridge' => ['Client', 'OptionsAdapterInterface', 'Request', 'Response', 'UnsupportedFeatureException'],
         'DocumentRoot' => ['Exception'],
         'Exception' => [],
@@ -29,16 +29,16 @@ final class ArchitectureTest extends TestCase
     /**
      * Classes of version 1 that version 2 removes. A new class goes in a folder.
      */
-    private const REMOVED_CLASSES = [
+    private const array REMOVED_CLASSES = [
         'GlobalsHandler',
         'InheritEnvGlobalsHandler',
         'OptionsAdapterInterface',
         'UnsupportedFeatureException',
     ];
 
-    private const LIBRARY_IMPORT = '/^use (?:function |const )?(?!n5s\\\\)(\w+\\\\.+);/m';
+    private const string LIBRARY_IMPORT = '/^use (?:function |const )?(?!n5s\\\\)(\w+\\\\.+);/m';
 
-    private const SOURCE_DIRECTORY = __DIR__ . '/../../src/';
+    private const string SOURCE_DIRECTORY = __DIR__ . '/../../src/';
 
     public function testEveryFolderIsDeclared(): void
     {

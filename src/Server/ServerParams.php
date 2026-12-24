@@ -15,7 +15,7 @@ use n5s\HttpCli\Request\Url;
  */
 final class ServerParams
 {
-    private const DEFAULT_PORTS = [
+    private const array DEFAULT_PORTS = [
         'http' => 80,
         'https' => 443,
     ];

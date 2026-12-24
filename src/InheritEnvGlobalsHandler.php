@@ -19,9 +19,9 @@ namespace n5s\HttpCli;
  */
 final class InheritEnvGlobalsHandler implements GlobalsHandler
 {
-    private const REQUEST_VARIABLE_PREFIXES = ['HTTP_', 'ORIG_', 'REDIRECT_'];
+    private const array REQUEST_VARIABLE_PREFIXES = ['HTTP_', 'ORIG_', 'REDIRECT_'];
 
-    private const REQUEST_VARIABLES = [
+    private const array REQUEST_VARIABLES = [
         'AUTH_TYPE', 'CONTENT_LENGTH', 'CONTENT_TYPE', 'DOCUMENT_ROOT',
         'DOCUMENT_URI', 'GATEWAY_INTERFACE', 'HTTPS', 'PATH_INFO',
         'PATH_TRANSLATED', 'PHP_AUTH_DIGEST', 'PHP_AUTH_PW', 'PHP_AUTH_USER',

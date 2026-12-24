@@ -26,7 +26,7 @@ final readonly class StaticFiles
     /**
      * Content-Type header value by lowercase file extension.
      */
-    public const DEFAULT_CONTENT_TYPES = [
+    public const array DEFAULT_CONTENT_TYPES = [
         // Documents
         'html' => 'text/html; charset=UTF-8',
         'htm' => 'text/html; charset=UTF-8',
@@ -66,9 +66,9 @@ final readonly class StaticFiles
         'ogv' => 'video/ogg',
     ];
 
-    private const WELL_KNOWN = '.well-known';
+    private const string WELL_KNOWN = '.well-known';
 
-    private const SCRIPT_EXTENSION = 'php';
+    private const string SCRIPT_EXTENSION = 'php';
 
     /**
      * @var list<string>

@@ -26,7 +26,7 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
      * Supported Guzzle options mapped to handler methods.
      * These options are transformed to RequestOptions for Client.
      */
-    private const OPTION_HANDLERS = [
+    private const array OPTION_HANDLERS = [
         GuzzleOptions::TIMEOUT => 'handleTimeout',
         GuzzleOptions::HEADERS => 'handleHeaders',
         GuzzleOptions::QUERY => 'handleQuery',
@@ -42,7 +42,7 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
     /**
      * Options that are callbacks handled directly by CliHandler (not transformed)
      */
-    private const CALLBACK_OPTIONS = [
+    private const array CALLBACK_OPTIONS = [
         GuzzleOptions::ON_HEADERS,
         GuzzleOptions::ON_STATS,
         GuzzleOptions::PROGRESS,
@@ -52,7 +52,7 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
      * Options handled directly by CliHandler from the original options array,
      * or not applicable in CLI context (no network, no SSL, etc.)
      */
-    private const INTERNAL_OPTIONS = [
+    private const array INTERNAL_OPTIONS = [
         // Handled directly by CliHandler
         GuzzleOptions::DECODE_CONTENT,
         GuzzleOptions::STREAM,
@@ -81,7 +81,7 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
      * handler, so it is skipped. String literals because some constants only
      * exist in Guzzle 8.
      */
-    private const CLIENT_OPTIONS = [
+    private const array CLIENT_OPTIONS = [
         'handler',
         'base_uri',
         'protocols',

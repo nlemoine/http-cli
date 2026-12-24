@@ -224,9 +224,9 @@ final class ClientSuperglobalsTest extends AbstractHttpCliTestCase
     {
         $this->createTestFile('index', '<?php echo json_encode($_REQUEST);');
 
-        $handler = new class($change) implements GlobalsHandler {
+        $handler = new readonly class($change) implements GlobalsHandler {
             public function __construct(
-                private readonly \Closure $change
+                private \Closure $change
             ) {
             }
 

@@ -21,7 +21,7 @@ use Symfony\Component\Process\Process;
 
 final class Client
 {
-    private const PHP_DISABLED_FUNCTIONS = [
+    private const array PHP_DISABLED_FUNCTIONS = [
         'header',
         'header_remove',
         'headers_list',
