@@ -601,6 +601,18 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         $this->assertSame($this->testDocumentRoot, $response->getContent());
     }
 
+    #[TestWith(['/sub/..'])]
+    #[TestWith(['/./'])]
+    public function testADocumentRootWithDots(string $end): void
+    {
+        $this->createDirectory('sub');
+        $this->createTestFile('index', '<?php echo $_SERVER["DOCUMENT_ROOT"];');
+
+        $response = (new Client($this->testDocumentRoot . $end))->send(new Request('GET', '/'));
+
+        $this->assertSame(realpath($this->testDocumentRoot), $response->getContent());
+    }
+
     public function testTheRootOfTheFilesystem(): void
     {
         $file = (string) realpath($this->createTestFile('page', '<?php echo json_encode([$_SERVER["DOCUMENT_ROOT"], $_SERVER["SCRIPT_FILENAME"]]);'));
