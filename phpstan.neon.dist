@@ -4,13 +4,13 @@ parameters:
     paths:
         - src
     ignoreErrors:
-        # Guzzle 7 and 8 compatibility in CliHandler::responseException():
+        # Guzzle 7 and 8 compatibility in Transfer::createRequestException():
         # each major version reports the branch written for the other one.
         -
             rawMessage: 'Parameter #3 $code of class GuzzleHttp\Exception\RequestException constructor expects int, Psr\Http\Message\ResponseInterface given.'
-            path: src/Bridge/Guzzle/CliHandler.php
+            path: src/Bridge/Guzzle/Transfer.php
             reportUnmatched: false
         -
-            rawMessage: 'Method n5s\HttpCli\Bridge\Guzzle\CliHandler::responseException() should return GuzzleHttp\Exception\RequestException but returns GuzzleHttp\Exception\ResponseException.'
-            path: src/Bridge/Guzzle/CliHandler.php
+            rawMessage: 'Method n5s\HttpCli\Bridge\Guzzle\Transfer::createRequestException() should return GuzzleHttp\Exception\RequestException but returns GuzzleHttp\Exception\ResponseException.'
+            path: src/Bridge/Guzzle/Transfer.php
             reportUnmatched: false

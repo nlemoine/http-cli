@@ -18,7 +18,7 @@ PHP 8.3 or newer is required.
 | `n5s\HttpCli\Symfony\CliClient` | `n5s\HttpCli\Bridge\Symfony\CliClient` |
 | `n5s\HttpCli\Symfony\CliResponse` | `n5s\HttpCli\Bridge\Symfony\CliResponse` |
 | `n5s\HttpCli\WordPress\Cli` | `n5s\HttpCli\Bridge\WordPress\Cli` |
-| `n5s\HttpCli\Guzzle\GuzzleToRequestOptionsAdapter` | `n5s\HttpCli\Bridge\Guzzle\GuzzleToRequestOptionsAdapter` |
+| `n5s\HttpCli\Guzzle\GuzzleToRequestOptionsAdapter` | removed, see [Guzzle](#guzzle) |
 | `n5s\HttpCli\Symfony\SymfonyToRequestOptionsAdapter` | `n5s\HttpCli\Bridge\Symfony\SymfonyToRequestOptionsAdapter` |
 | `n5s\HttpCli\WordPress\WordPressToRequestOptionsAdapter` | removed |
 
@@ -33,6 +33,20 @@ An empty `documentRoot` throws an `InvalidArgumentException`. It was the current
 `getErrorOutput()` and `getReasonPhrase()` are new. `getSession()` can return `null`, when no session was given to the request. `getProcess()` throws a `LogicException` for a response of `Client::send()`.
 
 The constructor has other parameters, in another order: `statusCode`, `headers`, `content`, `session`, `errorOutput`, `reasonPhrase`, `process`. Only the first three are required.
+
+## Guzzle
+
+`CliHandler` runs the scripts with the built-in server of PHP, and is now `final`.
+
+- `requestAsync()` returns before the script has started. It runs while you wait for a promise, and several requests run at the same time. An exception of `on_stats` and an invalid `timeout` now reject the promise, the call threw them.
+- Without a `timeout`, there is no limit, as in Guzzle. It was 60 seconds.
+- A timeout is a `ConnectException` with Guzzle 7. With Guzzle 8, it is a `NetworkTimeoutException`, or a `ResponseTimeoutException` when the headers of the response were already there.
+- `GuzzleToRequestOptionsAdapter` is removed. The handler sends the PSR-7 request as Guzzle has built it. If you call the handler yourself, without a `GuzzleHttp\Client`, options such as `json`, `form_params`, `query`, `headers`, `auth` and `cookies` do nothing: put them in the request.
+- An option that is not supported is ignored. Some of them threw an `UnsupportedFeatureException`.
+- The headers `Accept`, `Accept-Charset` and `Accept-Language` are no longer added to a request that has none.
+- PHP reads the request itself. `multipart` fills `$_POST` and `$_FILES`, and `form_params` fills `$_POST` for a `POST` only. With another method, read `php://input`.
+- The `globalsHandler` of the client is not called. Use its `serverParams` and `env` instead.
+- Sessions are the ones of PHP, in files. They last as long as the client, when the request sends the cookie of the session.
 
 ## WordPress Requests
 

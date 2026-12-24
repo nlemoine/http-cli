@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Bridge\Guzzle;
 
-use GuzzleHttp\Cookie\CookieJar;
-use GuzzleHttp\Cookie\SetCookie;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Exception\ResponseException;
+use GuzzleHttp\Exception\ResponseTimeoutException;
+use GuzzleHttp\Exception\ResponseTransferException;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Request;
@@ -17,8 +19,10 @@ use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
 use n5s\HttpCli\Bridge\Guzzle\CliHandler;
 use n5s\HttpCli\Client;
+use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -34,7 +38,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $request = new Request('GET', 'http://localhost/');
         $promise = ($handler)($request);
 
-        $this->assertInstanceOf(PromiseInterface::class, $promise);
+        $this->assertSame(PromiseInterface::PENDING, $promise->getState());
     }
 
     public function testBasicGetRequest(): void
@@ -65,74 +69,6 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertEquals('qux', $body['baz']);
     }
 
-    public function testGetRequestWithQueryOption(): void
-    {
-        $this->createTestFile('query', '<?php echo json_encode($_GET);');
-        $handler = $this->createHandler('query.php');
-
-        $request = new Request('GET', 'http://localhost/query.php');
-        $options = [
-            RequestOptions::QUERY => [
-                'search' => 'test',
-                'page' => '1',
-            ],
-        ];
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
-
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertEquals('test', $body['search']);
-        $this->assertEquals('1', $body['page']);
-    }
-
-    public function testBasicPostRequest(): void
-    {
-        $this->createTestFile('post', '<?php echo json_encode($_POST);');
-        $handler = $this->createHandler('post.php');
-
-        $request = new Request('POST', 'http://localhost/post.php');
-        $options = [
-            RequestOptions::FORM_PARAMS => [
-                'name' => 'John',
-                'email' => 'john@example.com',
-            ],
-        ];
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
-
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertEquals('John', $body['name']);
-        $this->assertEquals('john@example.com', $body['email']);
-    }
-
-    public function testPostRequestWithJsonBody(): void
-    {
-        $this->createTestFile('json', '<?php
-            header("Content-Type: application/json");
-            $input = json_decode(file_get_contents("php://input"), true);
-            echo json_encode($input);
-        ');
-        $handler = $this->createHandler('json.php');
-
-        $request = new Request('POST', 'http://localhost/json.php');
-        $options = [
-            RequestOptions::JSON => [
-                'key' => 'value',
-                'nested' => [
-                    'a' => 1,
-                ],
-            ],
-        ];
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
-
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertEquals('value', $body['key']);
-        $this->assertEquals([
-            'a' => 1,
-        ], $body['nested']);
-    }
-
     public function testHeaderNameMadeOfDigits(): void
     {
         $this->createTestFile('index', '<?php echo json_encode($_SERVER["HTTP_123"] ?? null);');
@@ -155,22 +91,6 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         ])->wait();
 
         $this->assertSame(['x'], $response->getHeader('123'));
-    }
-
-    public function testHeaderOfTheRequestWinsOverTheOption(): void
-    {
-        $this->createTestFile('index', '<?php echo $_SERVER["HTTP_X_A"];');
-        $handler = $this->createHandler();
-
-        $response = ($handler)(new Request('GET', 'http://localhost/', [
-            'X-A' => 'request',
-        ]), [
-            RequestOptions::HEADERS => [
-                'X-A' => 'option',
-            ],
-        ])->wait();
-
-        $this->assertSame('request', (string) $response->getBody());
     }
 
     public function testPutRequestAddsContentLengthHeader(): void
@@ -226,82 +146,24 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertEquals('application/json', $body['accept']);
     }
 
-    public function testHeadersOptionMergesWithRequestHeaders(): void
-    {
-        $this->createTestFile('headers', '<?php echo json_encode([
-            "x_request_header" => $_SERVER["HTTP_X_REQUEST_HEADER"] ?? null,
-            "x_options_header" => $_SERVER["HTTP_X_OPTIONS_HEADER"] ?? null,
-        ]);');
-        $handler = $this->createHandler('headers.php');
-
-        $request = new Request('GET', 'http://localhost/headers.php', [
-            'X-Request-Header' => 'FromRequest',
-        ]);
-        $options = [
-            RequestOptions::HEADERS => [
-                'X-Options-Header' => 'FromOptions',
-            ],
-        ];
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
-
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertEquals('FromRequest', $body['x_request_header']);
-        $this->assertEquals('FromOptions', $body['x_options_header']);
-    }
-
     // DELAY Option Tests
-    public function testDelayOptionWaitsBeforeRequest(): void
+    #[TestWith([500])]
+    #[TestWith([500.5])]
+    public function testDelay(int|float $delay): void
     {
         $this->createTestFile('index', '<?php echo "OK";');
-        $handler = $this->createHandler('index.php');
-
         $startTime = microtime(true);
+        $cpuTime = self::getCpuTime();
 
-        $request = new Request('GET', 'http://localhost/');
-        // Well above the time it takes to spawn the PHP process, so that the
-        // request alone cannot reach the threshold
-        $options = [
-            RequestOptions::DELAY => 500,
-        ];
-        $promise = ($handler)($request, $options);
-        $promise->wait();
-
-        $elapsed = (microtime(true) - $startTime) * 1000; // Convert to ms
-        $this->assertGreaterThanOrEqual(450, $elapsed, 'Request should have waited at least ~500ms');
-    }
-
-    public function testZeroDelayDoesNotWait(): void
-    {
-        $this->createTestFile('index', '<?php echo "OK";');
-        $handler = $this->createHandler('index.php');
-
-        $startTime = microtime(true);
-
-        $request = new Request('GET', 'http://localhost/');
-        $options = [
-            RequestOptions::DELAY => 0,
-        ];
-        $promise = ($handler)($request, $options);
-        $promise->wait();
-
-        $elapsed = (microtime(true) - $startTime) * 1000;
-        // Should complete reasonably fast (allowing for process overhead)
-        $this->assertLessThan(2000, $elapsed);
-    }
-
-    public function testFloatDelayIsAccepted(): void
-    {
-        $this->createTestFile('index', '<?php echo "OK";');
-        $handler = $this->createHandler('index.php');
-
-        $startTime = microtime(true);
-        $response = ($handler)(new Request('GET', 'http://localhost/'), [
-            RequestOptions::DELAY => 50.5,
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            // Well above the time PHP needs to start
+            RequestOptions::DELAY => $delay,
         ])->wait();
 
         $this->assertSame('OK', (string) $response->getBody());
-        $this->assertGreaterThanOrEqual(45, (microtime(true) - $startTime) * 1000);
+        $this->assertGreaterThanOrEqual(0.45, microtime(true) - $startTime);
+        // It sleeps, rather than to look at the clock again and again
+        $this->assertLessThan(0.3, self::getCpuTime() - $cpuTime);
     }
 
     public function testTransferExceptionFromTheSinkIsKeptAsIs(): void
@@ -542,8 +404,8 @@ class CliHandlerTest extends AbstractHttpCliTestCase
 
     public function testInvalidResponseRejectsAndReportsStats(): void
     {
-        // The runtime keeps this header, but PSR-7 rejects the name
-        $this->createTestFile('index', '<?php header("Bad(Name): x"); echo "OK";');
+        // PHP sends this header, but PSR-7 refuses its value
+        $this->createTestFile('index', '<?php header("X-A: a\x01"); echo "OK";');
         $handler = $this->createHandler('index.php');
 
         $stats = null;
@@ -564,98 +426,6 @@ class CliHandlerTest extends AbstractHttpCliTestCase
             $this->assertSame($e, $stats->getHandlerErrorData());
             $this->assertNull($stats->getResponse());
         }
-    }
-
-    // Authentication Tests
-    public function testBasicAuthHeader(): void
-    {
-        $this->createTestFile('auth', '<?php echo json_encode([
-            "authorization" => $_SERVER["HTTP_AUTHORIZATION"] ?? null,
-        ]);');
-        $handler = $this->createHandler('auth.php');
-
-        $request = new Request('GET', 'http://localhost/auth.php');
-        $options = [
-            RequestOptions::AUTH => ['username', 'password'],
-        ];
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
-
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertArrayHasKey('authorization', $body);
-        $expected = 'Basic ' . base64_encode('username:password');
-        $this->assertEquals($expected, $body['authorization']);
-    }
-
-    // Cookie Tests
-    public function testCookiesAreSent(): void
-    {
-        $this->createTestFile('cookies', '<?php echo json_encode($_COOKIE);');
-        $handler = $this->createHandler('cookies.php');
-
-        $request = new Request('GET', 'http://localhost/cookies.php');
-        $options = [
-            RequestOptions::COOKIES => [
-                'session_id' => 'abc123',
-                'user' => 'john',
-            ],
-        ];
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
-
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertEquals('abc123', $body['session_id']);
-        $this->assertEquals('john', $body['user']);
-    }
-
-    /**
-     * Without the middleware of GuzzleHttp\Client, which asks the jar before.
-     */
-    public function testOnlyTheCookiesOfTheJarForThisUrlAreSent(): void
-    {
-        $this->createTestFile('cookies', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"]]);');
-        $handler = $this->createHandler('cookies.php');
-        $options = [
-            RequestOptions::COOKIES => new CookieJar(false, [
-                new SetCookie([
-                    'Name' => 'a',
-                    'Value' => 'x%20y',
-                    'Domain' => 'localhost',
-                ]),
-                new SetCookie([
-                    'Name' => 'b',
-                    'Value' => '1',
-                    'Domain' => 'other.example',
-                ]),
-            ]),
-        ];
-
-        $response = ($handler)(new Request('GET', 'http://localhost/cookies.php'), $options)->wait();
-        $this->assertSame('[{"a":"x y"},"a=x%20y"]', (string) $response->getBody());
-
-        // The header is already the choice of the jar
-        $response = ($handler)(new Request('GET', 'http://localhost/cookies.php', [
-            'Cookie' => 'c=1',
-        ]), $options)->wait();
-        $this->assertSame('[{"c":"1"},"c=1"]', (string) $response->getBody());
-    }
-
-    // Timeout Tests
-    public function testTimeoutOption(): void
-    {
-        $this->createTestFile('slow', '<?php sleep(5); echo "Done";');
-        $handler = $this->createHandler('slow.php');
-
-        $request = new Request('GET', 'http://localhost/slow.php');
-        $options = [
-            RequestOptions::TIMEOUT => 0.5,
-        ]; // 500ms timeout
-
-        $this->expectException(RequestException::class);
-        $this->expectExceptionMessage('The process timed out');
-
-        $promise = ($handler)($request, $options);
-        $promise->wait();
     }
 
     // Response Status Tests
@@ -803,7 +573,8 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $promise = ($handler)($request, $options);
         $response = $promise->wait();
 
-        $this->assertEquals('Stream sink test', (string) $response->getBody());
+        $this->assertSame('Stream sink test', (string) $stream);
+        $this->assertSame($stream, $response->getBody());
     }
 
     // Decode Content Tests
@@ -913,8 +684,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $promise = ($handler)($request, $options);
         $response = $promise->wait();
 
-        // Content should remain gzip-encoded (not equal to original)
-        $this->assertNotEquals('Original content', (string) $response->getBody());
+        $this->assertSame('Original content', gzdecode((string) $response->getBody()));
         // Content-Encoding header should still be present
         $this->assertTrue($response->hasHeader('Content-Encoding'));
         $this->assertEquals('gzip', $response->getHeaderLine('Content-Encoding'));
@@ -1028,16 +798,17 @@ class CliHandlerTest extends AbstractHttpCliTestCase
     }
 
     /**
-     * @return iterable<string, array{int}>
+     * @return iterable<string, array{string, int}>
      */
     public static function noBodyStatusProvider(): iterable
     {
-        yield '204' => [204];
-        yield '304' => [304];
+        yield '204' => ['GET', 204];
+        yield '304' => ['GET', 304];
+        yield 'HEAD' => ['HEAD', 200];
     }
 
     #[DataProvider('noBodyStatusProvider')]
-    public function testResponseWithoutBodyDoesNotTouchTheSink(int $statusCode): void
+    public function testResponseWithoutBodyDoesNotTouchTheSink(string $method, int $statusCode): void
     {
         $this->createTestFile('index', '<?php http_response_code(' . $statusCode . '); echo "ignored";');
         $handler = $this->createHandler('index.php');
@@ -1045,7 +816,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $sinkPath = $this->tempDir . '/existing_sink.txt';
         file_put_contents($sinkPath, 'previous content');
 
-        $response = ($handler)(new Request('GET', 'http://localhost/'), [
+        $response = ($handler)(new Request($method, 'http://localhost/'), [
             RequestOptions::SINK => $sinkPath,
         ])->wait();
 
@@ -1114,6 +885,19 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertEquals('Content for new file', file_get_contents($sinkPath));
     }
 
+    public function testASinkInAMissingDirectoryIsRefusedBeforeTheScriptRuns(): void
+    {
+        $this->createTestFile('index', '<?php touch(dirname(__DIR__) . "/called");');
+
+        $reason = $this->getRejection(new Request('POST', 'http://localhost/'), [
+            RequestOptions::SINK => $this->tempDir . '/missing/sink',
+        ]);
+
+        $this->assertSame(RequestException::class, $reason::class);
+        $this->assertSame(sprintf('Directory %1$s/missing does not exist for sink value of %1$s/missing/sink', $this->tempDir), $reason->getMessage());
+        $this->assertFileDoesNotExist($this->tempDir . '/called');
+    }
+
     // on_stats Error Callback Tests
     public function testOnStatsInvokedOnException(): void
     {
@@ -1174,6 +958,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
 
         // on_headers should have been called
         $this->assertNotNull($headersReceived);
+        $this->assertFalse($sinkExistedDuringCallback);
         $this->assertArrayHasKey('X-Test-Header', $headersReceived);
 
         // Sink file should exist after request completes
@@ -1333,7 +1118,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
     }
 
     // Stream Option Tests
-    public function testStreamOptionKeepsStreamOpen(): void
+    public function testStreamOptionIgnoresTheSink(): void
     {
         $this->createTestFile('stream_opt', '<?php echo "Streaming content";');
         $handler = $this->createHandler('stream_opt.php');
@@ -1341,6 +1126,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $request = new Request('GET', 'http://localhost/stream_opt.php');
         $options = [
             RequestOptions::STREAM => true,
+            RequestOptions::SINK => $this->tempDir . '/missing/sink',
         ];
         $promise = ($handler)($request, $options);
         $response = $promise->wait();
@@ -1410,32 +1196,451 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertTrue($response->hasHeader('X-Test'));
     }
 
-    // on_headers Callback Before Drain Test
-    public function testOnHeadersCalledBeforeDrain(): void
+    /**
+     * As the handlers of Guzzle: GuzzleHttp\Client and its middlewares have put these options in the request before.
+     */
+    public function testTheOptionsThatAreAlreadyInTheRequestAreIgnored(): void
     {
-        $this->createTestFile('headers_drain', '<?php
-            header("X-Before-Drain: yes");
-            echo str_repeat("x", 1000);
-        ');
-        $handler = $this->createHandler('headers_drain.php');
+        $this->createTestFile('index', '<?php echo json_encode([$_SERVER["REQUEST_URI"], $_COOKIE, $_SERVER["HTTP_X_A"], file_get_contents("php://input"), $_SERVER["HTTP_AUTHORIZATION"] ?? null]);');
+        $handler = $this->createHandler();
 
-        $headersReceivedAt = null;
-        $bodyAvailableAt = null;
+        $response = $handler(new Request('POST', 'http://localhost/', [
+            'X-A' => 'request',
+        ], 'body'), [
+            RequestOptions::QUERY => 'a=1',
+            RequestOptions::HEADERS => [
+                'X-A' => 'option',
+            ],
+            RequestOptions::COOKIES => [
+                'a' => '1',
+            ],
+            RequestOptions::AUTH => ['user', 'password'],
+            RequestOptions::FORM_PARAMS => [
+                'a' => '1',
+            ],
+            RequestOptions::JSON => [],
+            'unknown' => new \stdClass(),
+        ])->wait();
 
-        $request = new Request('GET', 'http://localhost/headers_drain.php');
-        $options = [
-            RequestOptions::ON_HEADERS => function ($response) use (&$headersReceivedAt): void {
-                $headersReceivedAt = microtime(true);
-                // At this point headers are available but body may not be fully drained
-                $this->assertTrue($response->hasHeader('X-Before-Drain'));
+        $this->assertSame('["\/",[],"request","body",null]', (string) $response->getBody());
+    }
+
+    public function testTheWholeBodyIsSentEvenWhenItWasRead(): void
+    {
+        $this->createTestFile('index', '<?php echo file_get_contents("php://input");');
+        $body = Utils::streamFor('contents');
+        $body->read(3);
+
+        $response = $this->createHandler()(new Request('POST', 'http://localhost/', [], $body))->wait();
+
+        $this->assertSame('contents', (string) $response->getBody());
+    }
+
+    public function testABodyThatFailsIsNotSent(): void
+    {
+        $this->createTestFile('index', '<?php echo file_get_contents("php://input");');
+        $error = new \RuntimeException('The body failed');
+        $isFirst = true;
+        $body = FnStream::decorate(Utils::streamFor('contents'), [
+            'read' => static function () use (&$isFirst, $error): string {
+                if ($isFirst) {
+                    $isFirst = false;
+
+                    return 'cont';
+                }
+
+                throw $error;
             },
-        ];
+        ]);
 
-        $promise = ($handler)($request, $options);
-        $response = $promise->wait();
+        $reason = $this->getRejection(new Request('POST', 'http://localhost/', [], $body));
 
-        $this->assertNotNull($headersReceivedAt);
-        $this->assertEquals(1000, strlen((string) $response->getBody()));
+        $this->assertSame(RequestException::class, $reason::class);
+        $this->assertSame('The body failed', $reason->getMessage());
+        $this->assertSame($error, $reason->getPrevious());
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('provideTimeouts')]
+    public function testTimeout(string $script, array $options, string $class, ?string $body): void
+    {
+        $this->createTestFile('index', $script . ' sleep(30);');
+        $stats = null;
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'), $options + [
+            RequestOptions::ON_STATS => static function (TransferStats $transferStats) use (&$stats): void {
+                $stats = $transferStats;
+            },
+        ]);
+
+        if (! class_exists(ResponseException::class)) {
+            // Guzzle 7 has a single exception for all of them
+            $this->assertSame(ConnectException::class, $reason::class);
+        } else {
+            $this->assertSame($class, $reason::class);
+            $this->assertSame($body, $reason instanceof ResponseException ? (string) $reason->getResponse()->getBody() : null);
+        }
+
+        $this->assertInstanceOf(TransferStats::class, $stats);
+        $this->assertSame($reason, $stats->getHandlerErrorData());
+        $this->assertSame($body !== null, $stats->hasResponse());
+        $this->assertGreaterThan(0.5, $stats->getTransferTime());
+        $this->assertLessThan(25, $stats->getTransferTime());
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>, string, ?string}>
+     */
+    public static function provideTimeouts(): iterable
+    {
+        $part = '<?php echo "part"; while (ob_get_level() > 0) { ob_end_flush(); } flush();';
+
+        yield 'before the headers' => ['<?php', [
+            RequestOptions::TIMEOUT => 0.5,
+        ], NetworkTimeoutException::class, null];
+        // Long enough for PHP to start and to send the first part
+        yield 'after the headers' => [$part, [
+            RequestOptions::TIMEOUT => 5,
+        ], ResponseTimeoutException::class, 'part'];
+        yield 'silence of a streamed response' => [$part, [
+            RequestOptions::STREAM => true,
+            RequestOptions::READ_TIMEOUT => 3,
+        ], ResponseTimeoutException::class, 'part'];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[TestWith([[
+        RequestOptions::TIMEOUT => 0,
+    ]])]
+    #[TestWith([[
+        RequestOptions::STREAM => true,
+        RequestOptions::READ_TIMEOUT => 0,
+    ]])]
+    // cURL doesn't have this limit, only the handler for the streamed responses does
+    #[TestWith([[
+        RequestOptions::READ_TIMEOUT => 0.1,
+    ]])]
+    public function testNoTimeout(array $options): void
+    {
+        $this->createTestFile('index', '<?php sleep(1); echo "OK";');
+
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), $options)->wait();
+
+        $this->assertSame('OK', (string) $response->getBody());
+    }
+
+    public function testInvalidTimeout(): void
+    {
+        $this->createTestFile('index', '<?php echo "OK";');
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'), [
+            RequestOptions::TIMEOUT => -1,
+        ]);
+
+        $this->assertInstanceOf(RequestException::class, $reason);
+        $this->assertInstanceOf(\InvalidArgumentException::class, $reason->getPrevious());
+    }
+
+    public function testPhpThatDoesNotExist(): void
+    {
+        $this->createTestFile('index', '<?php echo "OK";');
+        $handler = new CliHandler(new Client($this->testDocumentRoot, phpExecutable: $this->tempDir . '/no-php-here'));
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'), handler: $handler);
+
+        // The script has not run, a retry changes nothing twice
+        $this->assertSame(ConnectException::class, $reason::class);
+        $this->assertInstanceOf(TransportException::class, $reason->getPrevious());
+    }
+
+    public function testResponseThatIsCutOff(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Length: 10"); echo "short";');
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'));
+
+        $this->assertSame(class_exists(ResponseTransferException::class) ? ResponseTransferException::class : RequestException::class, $reason::class);
+        $this->assertSame('short', (string) $reason->getResponse()?->getBody());
+    }
+
+    public function testResponseWithInvalidHeaders(): void
+    {
+        $this->createTestFile('index', '<?php header("Bad(Name): x");');
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'));
+
+        $this->assertSame(class_exists(NetworkException::class) ? NetworkException::class : ConnectException::class, $reason::class);
+    }
+
+    #[TestWith(['gzip', 'gzencode($body)'])]
+    #[TestWith(['GZIP', 'gzencode($body)'])]
+    #[TestWith(['x-gzip', 'gzencode($body)'])]
+    #[TestWith(['deflate', 'gzcompress($body)'])]
+    #[TestWith(['deflate', 'gzdeflate($body)'])]
+    public function testABodyIsDecodedWhileItArrives(string $encoding, string $code): void
+    {
+        $body = bin2hex(random_bytes(100_000));
+        $this->createTestFile('index', sprintf('<?php $body = "%s"; header("content-encoding: %s"); echo %s;', $body, $encoding, $code));
+
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::DECODE_CONTENT => true,
+            RequestOptions::SINK => $this->tempDir . '/sink',
+        ])->wait();
+
+        $this->assertStringEqualsFile($this->tempDir . '/sink', $body);
+        $this->assertSame([$encoding], $response->getHeader('x-encoded-content-encoding'));
+        $this->assertFalse($response->hasHeader('Content-Encoding'));
+        $this->assertFalse($response->hasHeader('x-encoded-content-length'));
+    }
+
+    #[TestWith(['echo "not gzip data";', ''])]
+    #[TestWith(['echo substr(gzencode("first"), 0, -4);', 'first'])]
+    #[TestWith(['echo gzencode("first") . gzencode("second");', 'first'])]
+    #[TestWith(['echo gzencode("first"); ob_get_level() && ob_flush(); flush(); usleep(200000); echo gzencode("second");', 'first'])]
+    #[TestWith(['echo gzencode("first") . str_repeat(gzencode("second"), 500);', 'first'])]
+    public function testABodyThatCanNotBeDecoded(string $code, string $body): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Encoding: gzip"); ' . $code);
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'), [
+            RequestOptions::DECODE_CONTENT => true,
+        ]);
+
+        $this->assertSame(class_exists(ResponseTransferException::class) ? ResponseTransferException::class : RequestException::class, $reason::class);
+        $this->assertSame($body, (string) $reason->getResponse()?->getBody());
+    }
+
+    /**
+     * 20 MB in 20 KB: they would fill the memory if they were decoded at once.
+     */
+    public function testABodyIsDecodedInSmallParts(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Encoding: gzip"); echo gzencode(str_repeat("a", 20_000_000));');
+        $sizes = [];
+
+        $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::DECODE_CONTENT => true,
+            RequestOptions::SINK => FnStream::decorate(Utils::streamFor(''), [
+                'write' => static function (string $data) use (&$sizes): int {
+                    return $sizes[] = strlen($data);
+                },
+            ]),
+        ])->wait();
+
+        $this->assertSame(20_000_000, array_sum($sizes));
+        $this->assertLessThan(2_000_000, max($sizes));
+    }
+
+    public function testAnEmptyBodyIsNotDecoded(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Encoding: gzip");');
+
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::DECODE_CONTENT => true,
+        ])->wait();
+
+        $this->assertSame('', (string) $response->getBody());
+    }
+
+    public function testAnEmptyBodyEmptiesTheSink(): void
+    {
+        $this->createTestFile('index', '<?php');
+        file_put_contents($this->tempDir . '/sink', 'previous content');
+
+        $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::SINK => $this->tempDir . '/sink',
+        ])->wait();
+
+        $this->assertStringEqualsFile($this->tempDir . '/sink', '');
+    }
+
+    public function testTheResourceOfTheCallerStaysOpen(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $sink = fopen('php://temp', 'w+');
+        $this->assertIsResource($sink);
+        fwrite($sink, 'before ');
+
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::SINK => $sink,
+        ])->wait();
+
+        $this->assertSame('before body', $response->getBody()->getContents());
+        unset($response);
+        $this->assertIsResource($sink);
+        fclose($sink);
+    }
+
+    public function testASinkThatIsFull(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'), [
+            RequestOptions::SINK => FnStream::decorate(Utils::streamFor(''), [
+                'write' => static fn (string $data): int => strlen($data) - 1,
+            ]),
+        ]);
+
+        $this->assertInstanceOf(RequestException::class, $reason);
+        $this->assertSame('Unable to write to stream', $reason->getMessage());
+        $this->assertSame(200, $reason->getResponse()?->getStatusCode());
+    }
+
+    public function testASinkThatIsNotSeekable(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $written = '';
+
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::SINK => FnStream::decorate(Utils::streamFor(''), [
+                'isSeekable' => static fn (): bool => false,
+                'rewind' => static fn () => throw new \RuntimeException('Not seekable'),
+                'write' => static function (string $data) use (&$written): int {
+                    $written .= $data;
+
+                    return strlen($data);
+                },
+            ]),
+        ])->wait();
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('body', $written);
+    }
+
+    public function testProgress(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Length: 300000"); echo str_repeat("a", 300000);');
+        $calls = [];
+
+        $this->createHandler()(new Request('POST', 'http://localhost/', [], 'body'), [
+            RequestOptions::PROGRESS => static function (int ...$sizes) use (&$calls): void {
+                $calls[] = $sizes;
+            },
+        ])->wait();
+
+        $this->assertSame([300_000, 0, 4, 4], $calls[0]);
+        $this->assertSame([300_000, 300_000, 4, 4], end($calls));
+        $this->assertGreaterThan(2, count($calls));
+    }
+
+    /**
+     * The size that arrives, not the one of the decoded body.
+     */
+    public function testProgressOfAnEncodedBody(): void
+    {
+        $body = (string) gzencode(str_repeat('a', 1000));
+        $this->createTestFile('index', '<?php header("Content-Encoding: gzip"); header("Content-Length: ' . strlen($body) . '"); echo gzencode(str_repeat("a", 1000));');
+        $calls = [];
+
+        $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::DECODE_CONTENT => true,
+            RequestOptions::PROGRESS => static function (int ...$sizes) use (&$calls): void {
+                $calls[] = $sizes;
+            },
+        ])->wait();
+
+        $this->assertSame([strlen($body), strlen($body), 0, 0], end($calls));
+    }
+
+    public function testProgressExceptionRejectsPromise(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $error = new \Error('Not an Exception');
+
+        $reason = $this->getRejection(new Request('GET', 'http://localhost/'), [
+            RequestOptions::PROGRESS => static fn () => throw $error,
+        ]);
+
+        $this->assertInstanceOf(RequestException::class, $reason);
+        $this->assertSame('An error was encountered during the progress event', $reason->getMessage());
+        $this->assertSame($error, $reason->getPrevious());
+    }
+
+    public function testProgressCanAbortTheRequest(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $promise = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::PROGRESS => static fn (int $downloadSize, int $downloaded): bool => $downloaded > 0,
+        ]);
+
+        if (class_exists(ResponseException::class)) {
+            $this->expectException(ResponseException::class);
+            $this->expectExceptionMessage('The transfer was aborted by the progress callback');
+        }
+
+        // Guzzle 7 ignores what the callback returns
+        $this->assertSame('body', (string) $promise->wait()->getBody());
+    }
+
+    public function testReasonPhraseOfTheScript(): void
+    {
+        $this->createTestFile('index', '<?php header("HTTP/1.1 200 All good");');
+
+        $reasonPhrase = $statsResponse = null;
+
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/'), [
+            RequestOptions::ON_HEADERS => static function (ResponseInterface $response) use (&$reasonPhrase): void {
+                $reasonPhrase = $response->getReasonPhrase();
+            },
+            RequestOptions::ON_STATS => static function (TransferStats $stats) use (&$statsResponse): void {
+                $statsResponse = $stats->getResponse();
+            },
+        ])->wait();
+
+        $this->assertSame('All good', $response->getReasonPhrase());
+        $this->assertSame('All good', $reasonPhrase);
+        $this->assertSame($response, $statsResponse);
+    }
+
+    /**
+     * Many large downloads would fill the memory, or the disk, until PHP looks for the cycles.
+     */
+    #[TestWith(['echo "body";'])]
+    #[TestWith(['header("Content-Length: 10"); echo "short";'])]
+    public function testNothingKeepsTheBodyAfterTheEnd(string $code): void
+    {
+        $this->createTestFile('index', '<?php ' . $code);
+        // The arguments that an exception keeps are not the subject
+        $ignoreArgs = (string) ini_set('zend.exception_ignore_args', '1');
+        $sink = Utils::streamFor('');
+        $reference = \WeakReference::create($sink);
+        $handler = $this->createHandler();
+        gc_collect_cycles();
+        gc_disable();
+
+        try {
+            $promise = $handler(new Request('GET', 'http://localhost/'), [
+                RequestOptions::SINK => $sink,
+            ]);
+            $promise->wait(false);
+            $this->assertNotSame(PromiseInterface::PENDING, $promise->getState());
+            unset($promise, $sink);
+
+            $this->assertNull($reference->get());
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoreArgs);
+            gc_enable();
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function getRejection(Request $request, array $options = [], ?CliHandler $handler = null): \Throwable
+    {
+        $promise = ($handler ?? $this->createHandler())($request, $options);
+
+        // The handler never throws what makes a request fail
+        $this->assertSame(PromiseInterface::PENDING, $promise->getState());
+
+        $reason = $promise->then(fn () => $this->fail('The promise should be rejected'), static fn (\Throwable $e): \Throwable => $e)->wait();
+        $this->assertInstanceOf(\Throwable::class, $reason);
+
+        return $reason;
     }
 
     private function createHandler(string $file = 'index.php'): CliHandler
