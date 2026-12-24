@@ -79,24 +79,37 @@ use n5s\HttpCli\Runtime\ArraySessionHandler;
         }
     }
 
-    if (function_exists('register_shutdown_function') && function_exists('file_put_contents')) {
-        // When nobody reads the response for more than ten seconds, PHP drops the rest of it and says nothing. This is
-        // destroyed after the last shutdown function, even if one of them was interrupted.
-        $aborted = new readonly class(dirname($file) . '/aborted') {
-            public function __construct(
-                private string $file
-            ) {
+    if (function_exists('stream_wrapper_register') && function_exists('stream_wrapper_unregister')) {
+        // When nobody reads the response for more than ten seconds, PHP drops the rest of it and says nothing. A stream
+        // is the last thing it closes, once the output buffers are sent: this one tells the client.
+        $wrapper = new class() {
+            /**
+             * @var resource|null
+             */
+            public $context;
+
+            private string $file;
+
+            public function stream_open(string $path): bool
+            {
+                $this->file = substr($path, strlen('n5s-http-cli://'));
+
+                return true;
             }
 
-            public function __destruct()
+            public function stream_close(): void
             {
                 if (connection_aborted() === 1) {
                     @file_put_contents($this->file, '');
                 }
             }
         };
-        register_shutdown_function(static function (object $aborted): void {
-        }, $aborted);
+        stream_wrapper_register('n5s-http-cli', $wrapper::class);
+        $stream = fopen('n5s-http-cli://' . dirname($file) . '/aborted', 'r');
+        stream_wrapper_unregister('n5s-http-cli');
+        // Keeps it open until the end of the request
+        register_shutdown_function(static function (mixed $stream): void {
+        }, $stream);
     }
 
     if (function_exists('posix_kill') && function_exists('getmypid')) {
