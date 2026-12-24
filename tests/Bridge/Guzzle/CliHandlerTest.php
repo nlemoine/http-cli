@@ -20,6 +20,7 @@ use GuzzleHttp\TransferStats;
 use n5s\HttpCli\Bridge\Guzzle\CliHandler;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Exception\TransportException;
+use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -1348,7 +1349,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
     public function testPhpThatDoesNotExist(): void
     {
         $this->createTestFile('index', '<?php echo "OK";');
-        $handler = new CliHandler(new Client($this->testDocumentRoot, phpExecutable: $this->tempDir . '/no-php-here'));
+        $handler = new CliHandler(new Client($this->testDocumentRoot, server: new BuiltInServer($this->tempDir . '/no-php-here')));
 
         $reason = $this->getRejection(new Request('GET', 'http://localhost/'), handler: $handler);
 

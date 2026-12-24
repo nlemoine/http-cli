@@ -31,7 +31,6 @@
     ],
     "require": {
         "php": "^8.3",
-        "symfony/http-foundation": "^7.4 || ^8.0",
         "symfony/process": "^7.4.13 || ^8.0.13"
     },
     "require-dev": {
@@ -46,6 +45,7 @@
         "rmccue/requests": "^2.0.1",
         "spatie/temporary-directory": "^2.3",
         "symfony/http-client": "^7.4.24 || ^8.1.12",
+        "symfony/http-foundation": "^7.4 || ^8.0",
         "symplify/easy-coding-standard": "^13.0"
     },
     "conflict": {

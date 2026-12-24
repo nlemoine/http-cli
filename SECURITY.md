@@ -1,6 +1,6 @@
 # Security policy
 
-`n5s/http-cli` runs PHP scripts from the command line as if they were served by a web server. This page explains how to report a security problem, and what does and doesn't count as a vulnerability.
+`n5s/http-cli` runs PHP scripts as if they were served by a web server. This page explains how to report a security problem, and what does and doesn't count as a vulnerability.
 
 ## This is a side project
 
@@ -43,7 +43,7 @@ Before you report, please look through the [published advisories](https://github
 
 ## What counts as a vulnerability
 
-The client starts a PHP CLI process that runs a script from the document root you configure, as the same user and with the same permissions as the code that calls it. It replaces a web server, not a sandbox.
+The client starts PHP, with its built-in server, to run a script from the document root you configure, as the same user and with the same permissions as the code that calls it. It replaces a web server, not a sandbox.
 
 Please report these:
 
@@ -55,9 +55,9 @@ Please report these:
 
 These aren't vulnerabilities:
 
-- **Anything the executed script does on its own.** It runs with your permissions on purpose. The functions the client disables are only replaced to emulate HTTP headers, not to restrict the script.
-- **Environment variables of the calling process.** The PHP process inherits them, like any process you start, so `getenv()` can read them. Only `$_SERVER`, `$_ENV` and the other superglobals are rebuilt from the request.
-- **Variables you choose to pass to the script**, with `InheritEnvGlobalsHandler` or your own `GlobalsHandler`.
+- **Anything the executed script does on its own.** It runs with your permissions on purpose.
+- **Environment variables of the calling process.** The PHP process inherits them, like any process you start, so `getenv()` can read them, and `$_ENV` when `variables_order` contains `E`.
+- **Variables you choose to pass to the script**, with `serverParams`, `env` or `phpOptions`.
 - **Files you choose to serve** with `StaticFiles`: the extensions you add to the content types, and the files of the directories you list in `allowedRoots`.
 - **Problems in Guzzle, Symfony HttpClient or WordPress Requests themselves.** Please report those to the project concerned.
 - **Problems that only affect versions that don't get fixes.**

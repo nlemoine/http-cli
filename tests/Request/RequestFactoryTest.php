@@ -420,6 +420,14 @@ final class RequestFactoryTest extends TestCase
         yield 'name made of digits' => [[], [
             '123' => '1',
         ], [['Cookie', '123=1']]];
+        yield 'without a value' => [[], [
+            'a' => null,
+            'b' => [
+                'c' => null,
+                'd' => '1',
+            ],
+            'k' => [],
+        ], [['Cookie', 'b[d]=1']]];
         yield 'only an empty array' => [[], [
             'k' => [],
         ], []];

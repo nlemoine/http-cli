@@ -43,7 +43,6 @@ class RequestOptionsBuilderTest extends TestCase
         ]]));
         $this->assertSame($builder, $builder->basicAuth('user', 'pass'));
         $this->assertSame($builder, $builder->bearerToken('token'));
-        $this->assertSame($builder, $builder->maxRedirects(5));
         $this->assertSame($builder, $builder->userAgent('Agent/1.0'));
         $this->assertSame($builder, $builder->cookie('name', 'value'));
         $this->assertSame($builder, $builder->cookies([
@@ -51,10 +50,6 @@ class RequestOptionsBuilderTest extends TestCase
         ]));
         $this->assertSame($builder, $builder->session([
             'user' => 1,
-        ]));
-        $this->assertSame($builder, $builder->extra('key', 'value'));
-        $this->assertSame($builder, $builder->extras([
-            'k' => 'v',
         ]));
     }
 
@@ -291,23 +286,13 @@ class RequestOptionsBuilderTest extends TestCase
         $this->assertEquals('my-jwt-token', $options->bearerToken);
     }
 
-    // Redirects
-    public function testMaxRedirects(): void
+    public function testTheLastAuthenticationWins(): void
     {
-        $options = (new RequestOptionsBuilder())
-            ->maxRedirects(10)
-            ->build();
+        $basic = (new RequestOptionsBuilder())->bearerToken('token')->basicAuth('username', 'password')->build();
+        $bearer = (new RequestOptionsBuilder())->basicAuth('username', 'password')->bearerToken('token')->build();
 
-        $this->assertEquals(10, $options->maxRedirects);
-    }
-
-    public function testMaxRedirectsZero(): void
-    {
-        $options = (new RequestOptionsBuilder())
-            ->maxRedirects(0)
-            ->build();
-
-        $this->assertEquals(0, $options->maxRedirects);
+        $this->assertSame([['username', 'password'], null], [$basic->basicAuth, $basic->bearerToken]);
+        $this->assertSame([null, 'token'], [$bearer->basicAuth, $bearer->bearerToken]);
     }
 
     // User Agent
@@ -414,65 +399,6 @@ class RequestOptionsBuilderTest extends TestCase
         ], $options->session);
     }
 
-    // Extras
-    public function testSingleExtra(): void
-    {
-        $options = (new RequestOptionsBuilder())
-            ->extra('custom_option', 'custom_value')
-            ->build();
-
-        $this->assertEquals([
-            'custom_option' => 'custom_value',
-        ], $options->extras);
-    }
-
-    public function testMultipleExtras(): void
-    {
-        $options = (new RequestOptionsBuilder())
-            ->extra('first', 1)
-            ->extra('second', 2)
-            ->build();
-
-        $this->assertEquals([
-            'first' => 1,
-            'second' => 2,
-        ], $options->extras);
-    }
-
-    public function testExtrasArray(): void
-    {
-        $options = (new RequestOptionsBuilder())
-            ->extras([
-                'a' => 1,
-                'b' => 2,
-            ])
-            ->build();
-
-        $this->assertEquals([
-            'a' => 1,
-            'b' => 2,
-        ], $options->extras);
-    }
-
-    public function testExtrasMerge(): void
-    {
-        $options = (new RequestOptionsBuilder())
-            ->extra('first', 1)
-            ->extras([
-                'second' => 2,
-                'third' => 3,
-            ])
-            ->extra('fourth', 4)
-            ->build();
-
-        $this->assertEquals([
-            'first' => 1,
-            'second' => 2,
-            'third' => 3,
-            'fourth' => 4,
-        ], $options->extras);
-    }
-
     // Chaining
     public function testFullChaining(): void
     {
@@ -484,13 +410,11 @@ class RequestOptionsBuilderTest extends TestCase
                 'page' => 1,
             ])
             ->basicAuth('user', 'pass')
-            ->maxRedirects(5)
             ->userAgent('Test/1.0')
             ->cookie('session', 'abc')
             ->session([
                 'user_id' => 42,
             ])
-            ->extra('debug', true)
             ->build();
 
         $this->assertEquals(30, $options->timeout);
@@ -502,7 +426,6 @@ class RequestOptionsBuilderTest extends TestCase
             'page' => 1,
         ], $options->query);
         $this->assertEquals(['user', 'pass'], $options->basicAuth);
-        $this->assertEquals(5, $options->maxRedirects);
         $this->assertEquals('Test/1.0', $options->userAgent);
         $this->assertEquals([
             'session' => 'abc',
@@ -510,9 +433,6 @@ class RequestOptionsBuilderTest extends TestCase
         $this->assertEquals([
             'user_id' => 42,
         ], $options->session);
-        $this->assertEquals([
-            'debug' => true,
-        ], $options->extras);
     }
 
     // Builder Reuse

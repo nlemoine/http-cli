@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests;
 
+use BadMethodCallException;
 use InvalidArgumentException;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
@@ -14,6 +15,7 @@ use n5s\HttpCli\Request\RequestOptions;
 use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Response\PendingResponse;
 use n5s\HttpCli\Response\Response;
+use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
@@ -210,7 +212,7 @@ final class ClientSendTest extends AbstractHttpCliTestCase
     public function testAStaticFileNeedsNoPhp(): void
     {
         file_put_contents($this->testDocumentRoot . '/a.txt', 'text');
-        $client = $this->createClient(phpExecutable: self::NO_PHP, staticFiles: new StaticFiles());
+        $client = $this->createClient(server: new BuiltInServer(self::NO_PHP), staticFiles: new StaticFiles());
 
         [$response, $calls] = $this->startWithoutPhp($client, new Request('GET', '/a.txt'));
 
@@ -235,7 +237,7 @@ final class ClientSendTest extends AbstractHttpCliTestCase
     #[TestWith(['/a%0D%0AX-B:%201%00.php', 'index.php'])]
     public function testAMissingScriptNeedsNoPhp(string $path, ?string $file): void
     {
-        $client = $this->createClient($file, phpExecutable: self::NO_PHP);
+        $client = $this->createClient($file, server: new BuiltInServer(self::NO_PHP));
 
         [$response, $calls] = $this->startWithoutPhp($client, new Request('GET', $path));
 
@@ -253,7 +255,7 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         }
         chmod($file, 0000);
 
-        [$response, $calls] = $this->startWithoutPhp($this->createClient(phpExecutable: self::NO_PHP), new Request('GET', '/'));
+        [$response, $calls] = $this->startWithoutPhp($this->createClient(server: new BuiltInServer(self::NO_PHP)), new Request('GET', '/'));
 
         $this->assertSame([403, 'Forbidden', ''], [$response->getStatusCode(), $response->getReasonPhrase(), $response->getContent()]);
         $this->assertSame(['Content-Type: text/plain; charset=UTF-8'], $response->getHeaders());
@@ -267,7 +269,7 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         $this->expectException(TransportException::class);
         $this->expectExceptionMessageMatches('/' . self::NO_PHP . '|not recognized|could not receive the request/');
 
-        $this->createClient(phpExecutable: self::NO_PHP)->send(new Request('GET', '/'));
+        $this->createClient(server: new BuiltInServer(self::NO_PHP))->send(new Request('GET', '/'));
     }
 
     public function testADocumentRootThatDoesNotExist(): void
@@ -482,7 +484,7 @@ final class ClientSendTest extends AbstractHttpCliTestCase
             'a' => 1,
         ];
 
-        $response = $this->createClient(phpExecutable: self::NO_PHP, staticFiles: new StaticFiles())->send(new Request('GET', $path), new TransferOptions(session: $session));
+        $response = $this->createClient(server: new BuiltInServer(self::NO_PHP), staticFiles: new StaticFiles())->send(new Request('GET', $path), new TransferOptions(session: $session));
 
         $this->assertSame($session, $response->getSession());
     }
@@ -500,6 +502,56 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         $this->assertNull($second->getSession());
     }
 
+    /**
+     * The sessions are kept by the server, each client has its own document root.
+     */
+    public function testTwoClientsCanUseTheSameServer(): void
+    {
+        $server = new BuiltInServer();
+        $clients = [];
+        foreach (['a', 'b'] as $name) {
+            $this->createDirectory($name);
+            $this->createTestFile($name . '/index', '<?php session_start(); echo $_SESSION["a"] = ($_SESSION["a"] ?? "") . basename(__DIR__);');
+            $clients[] = new Client($this->testDocumentRoot . '/' . $name, server: $server);
+        }
+        [$first, $second] = $clients;
+
+        $response = $first->send(new Request('GET', '/'));
+        unset($first, $clients);
+
+        $this->assertSame('a', $response->getContent());
+        $this->assertSame(1, preg_match('/^Set-Cookie: (PHPSESSID=[^;]+)/m', implode("\n", $response->getHeaders()), $matches));
+        $this->assertSame('ab', $second->send(new Request('GET', '/', [['Cookie', $matches[1]]]))->getContent());
+    }
+
+    public function testACloneUsesTheSameServer(): void
+    {
+        $this->createTestFile('index', <<<'PHP'
+            <?php
+            for ($i = 0; isset($_GET['wait']) && $i < 1000 && ! is_file(dirname(__DIR__) . '/done'); $i++) {
+                usleep(10000);
+            }
+            echo ini_get('session.save_path');
+            PHP);
+        $client = $this->createClient();
+        $clone = clone $client;
+
+        $pending = $client->start(new Request('GET', '/?wait'));
+        $directory = $clone->send(new Request('GET', '/'))->getContent();
+        unset($clone);
+        touch($this->tempDir . '/done');
+
+        $this->assertSame($directory, $pending->getResponse()->getContent());
+        $this->assertDirectoryExists($directory);
+    }
+
+    public function testCanNotBeSerialized(): void
+    {
+        $this->expectException(BadMethodCallException::class);
+
+        serialize($this->createClient());
+    }
+
     public function testTheParametersOfTheClient(): void
     {
         $this->createTestFile('index', '<?php echo json_encode([$_SERVER["SERVER_NAME"], $_SERVER["A"], isset($_SERVER["SERVER_PORT"]), getenv("B"), getenv("C"), ini_get("memory_limit")]);');
@@ -508,17 +560,15 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         try {
             $response = (new Client(
                 $this->testDocumentRoot,
-                phpExecutable: PHP_BINARY,
                 serverParams: [
                     'SERVER_NAME' => 'other.example',
                     'A' => 'a',
                     'SERVER_PORT' => null,
                 ],
-                env: [
+                server: new BuiltInServer(PHP_BINARY, ['-d', 'memory_limit=99M'], [
                     'B' => 'b',
                     'C' => false,
-                ],
-                phpOptions: ['-d', 'memory_limit=99M'],
+                ]),
             ))->send(new Request('GET', '/'));
         } finally {
             putenv('C');
@@ -530,8 +580,8 @@ final class ClientSendTest extends AbstractHttpCliTestCase
     public function testARelativeDocumentRootIsTheOneOfTheConstructor(): void
     {
         chdir($this->tempDir);
-        $existing = new Client('public', phpExecutable: PHP_BINARY);
-        $future = new Client('future', phpExecutable: PHP_BINARY);
+        $existing = new Client('public');
+        $future = new Client('future');
         mkdir($this->tempDir . '/future');
         foreach (['public', 'future'] as $directory) {
             file_put_contents($this->tempDir . '/' . $directory . '/index.php', '<?php echo basename(__DIR__), " ", is_file($_SERVER["DOCUMENT_ROOT"] . "/index.php") ? "found" : "missing";');
@@ -546,7 +596,7 @@ final class ClientSendTest extends AbstractHttpCliTestCase
     {
         $this->createTestFile('index', '<?php echo $_SERVER["DOCUMENT_ROOT"];');
 
-        $response = (new Client($this->testDocumentRoot . '//', phpExecutable: PHP_BINARY))->send(new Request('GET', '/'));
+        $response = (new Client($this->testDocumentRoot . '//'))->send(new Request('GET', '/'));
 
         $this->assertSame($this->testDocumentRoot, $response->getContent());
     }
@@ -557,14 +607,14 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         $root = DIRECTORY_SEPARATOR === '\\' ? substr($file, 0, 3) : '/';
         $path = str_replace('\\', '/', substr($file, strlen($root)));
 
-        $response = (new Client($root, phpExecutable: PHP_BINARY))->send(new Request('GET', '/' . implode('/', array_map(rawurlencode(...), explode('/', $path)))));
+        $response = (new Client($root))->send(new Request('GET', '/' . implode('/', array_map(rawurlencode(...), explode('/', $path)))));
 
         $this->assertSame([$root, rtrim($root, '\\/') . '/' . $path], json_decode($response->getContent(), true));
     }
 
-    private function createClient(?string $file = 'index.php', string $phpExecutable = PHP_BINARY, ?StaticFiles $staticFiles = null): Client
+    private function createClient(?string $file = 'index.php', ?StaticFiles $staticFiles = null, BuiltInServer $server = new BuiltInServer()): Client
     {
-        return new Client($this->testDocumentRoot, $file, phpExecutable: $phpExecutable, staticFiles: $staticFiles);
+        return new Client($this->testDocumentRoot, $file, $staticFiles, server: $server);
     }
 
     /**

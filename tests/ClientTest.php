@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests;
 
-use Exception;
 use InvalidArgumentException;
 use n5s\HttpCli\Client;
-use n5s\HttpCli\InheritEnvGlobalsHandler;
+use n5s\HttpCli\DocumentRoot\Script;
+use n5s\HttpCli\Exception\TimeoutException;
+use n5s\HttpCli\Exception\TransportException;
+use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Request\TransferOptions;
+use n5s\HttpCli\Server\BuiltInServer;
+use n5s\HttpCli\Server\Connection;
+use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\HttpFoundation\Request;
 
 class ClientTest extends AbstractHttpCliTestCase
 {
@@ -75,12 +80,11 @@ class ClientTest extends AbstractHttpCliTestCase
     // Basic request method tests
 
     #[DataProvider('urlSchemeProvider')]
-    public function testRequestMethodWithValidUrl(string $scheme, ?string $https, int $port): void
+    public function testRequestMethodWithValidUrl(string $scheme, ?string $https, string $port): void
     {
         $this->createJsonEchoFile('scheme', '[
             "https" => $_SERVER["HTTPS"] ?? null,
-            // An integer for now, PHP gives a string
-            "port" => (int) $_SERVER["SERVER_PORT"],
+            "port" => $_SERVER["SERVER_PORT"],
         ]');
 
         $response = (new Client($this->testDocumentRoot))->request('GET', "{$scheme}://localhost/scheme.php");
@@ -97,12 +101,12 @@ class ClientTest extends AbstractHttpCliTestCase
         yield 'HTTP scheme' => [
             'scheme' => 'http',
             'https' => null,
-            'port' => 80,
+            'port' => '80',
         ];
         yield 'HTTPS scheme' => [
             'scheme' => 'https',
             'https' => 'on',
-            'port' => 443,
+            'port' => '443',
         ];
     }
 
@@ -154,538 +158,6 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertStringContainsString('Hello World', $response->getContent());
     }
 
-    public function testBasicEchoOutput(): void
-    {
-        $testFile = $this->createTestFile('basic_echo', '<?php echo "Simple output test"; ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/basic_echo.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Simple output test', $response->getContent());
-    }
-
-    public function testPhpOutputStreamWorks(): void
-    {
-        // This tests that php://output still works after our stream wrapper registration
-        $testFile = $this->createTestFile('php_output_stream', '<?php
-            $handle = fopen("php://output", "w");
-            fwrite($handle, "Written via php://output");
-            fclose($handle);
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/php_output_stream.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Written via php://output', $response->getContent());
-    }
-
-    public function testPhpMemoryStreamWorks(): void
-    {
-        // This tests that php://memory still works after our stream wrapper registration
-        $testFile = $this->createTestFile('php_memory_stream', '<?php
-            $mem = fopen("php://memory", "r+");
-            fwrite($mem, "memory content");
-            rewind($mem);
-            $data = stream_get_contents($mem);
-            fclose($mem);
-            echo "Read from memory: " . $data;
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/php_memory_stream.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Read from memory: memory content', $response->getContent());
-    }
-
-    // Output Buffering Tests
-    public function testOutputBufferingWithObStartAndFlush(): void
-    {
-        $testFile = $this->createTestFile('ob_flush', '<?php
-            ob_start();
-            echo "Buffered content";
-            ob_end_flush();
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/ob_flush.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Buffered content', $response->getContent());
-    }
-
-    public function testOutputBufferingWithObGetClean(): void
-    {
-        $testFile = $this->createTestFile('ob_get_clean', '<?php
-            ob_start();
-            echo "First output";
-            $captured = ob_get_clean();
-            echo "Captured: " . $captured;
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/ob_get_clean.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Captured: First output', $response->getContent());
-    }
-
-    public function testNestedOutputBuffering(): void
-    {
-        $testFile = $this->createTestFile('ob_nested', '<?php
-            ob_start();
-            echo "Level 1 start|";
-            ob_start();
-            echo "Level 2|";
-            ob_end_flush();
-            echo "Level 1 end";
-            ob_end_flush();
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/ob_nested.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Level 1 start|Level 2|Level 1 end', $response->getContent());
-    }
-
-    public function testOutputBufferingWithCallback(): void
-    {
-        $testFile = $this->createTestFile('ob_callback', '<?php
-            ob_start(function($buffer) {
-                return strtoupper($buffer);
-            });
-            echo "lowercase text";
-            ob_end_flush();
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/ob_callback.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('LOWERCASE TEXT', $response->getContent());
-    }
-
-    public function testOutputWithExplicitFlush(): void
-    {
-        $testFile = $this->createTestFile('explicit_flush', '<?php
-            echo "Before flush|";
-            flush();
-            echo "After flush";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/explicit_flush.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Before flush|After flush', $response->getContent());
-    }
-
-    public function testOutputAfterHeadersSent(): void
-    {
-        $testFile = $this->createTestFile('output_after_headers', '<?php
-            header("X-Custom: test");
-            echo "Content after header";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/output_after_headers.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Content after header', $response->getContent());
-    }
-
-    public function testLargeOutputBuffer(): void
-    {
-        $testFile = $this->createTestFile('large_output', '<?php
-            ob_start();
-            // Generate 100KB of output
-            for ($i = 0; $i < 1000; $i++) {
-                echo str_repeat("X", 100) . "\n";
-            }
-            ob_end_flush();
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/large_output.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        // Should have approximately 101KB (100 chars + newline) * 1000
-        $this->assertGreaterThan(100000, strlen($response->getContent()));
-    }
-
-    public function testMixedEchoAndPrint(): void
-    {
-        $testFile = $this->createTestFile('mixed_output', '<?php
-            echo "Echo1|";
-            print "Print1|";
-            echo "Echo2|";
-            print "Print2";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/mixed_output.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Echo1|Print1|Echo2|Print2', $response->getContent());
-    }
-
-    public function testOutputBufferingWithImplicitFlushAtEnd(): void
-    {
-        // Tests that unflushed buffer is captured at script end
-        $testFile = $this->createTestFile('ob_implicit', '<?php
-            ob_start();
-            echo "This buffer is never explicitly flushed";
-            // No ob_end_flush() - PHP should flush at script end
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/ob_implicit.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('This buffer is never explicitly flushed', $response->getContent());
-    }
-
-    public function testOutputBufferingDiscarded(): void
-    {
-        $testFile = $this->createTestFile('ob_discarded', '<?php
-            ob_start();
-            echo "This will be discarded";
-            ob_end_clean(); // Discard buffer
-            echo "Only this should appear";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/ob_discarded.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Only this should appear', $response->getContent());
-        $this->assertStringNotContainsString('This will be discarded', $response->getContent());
-    }
-
-    public function testOutputWithPrintR(): void
-    {
-        $testFile = $this->createTestFile('print_r', '<?php
-            $data = ["key" => "value", "number" => 42];
-            print_r($data);
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/print_r.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('[key] => value', $response->getContent());
-        $this->assertStringContainsString('[number] => 42', $response->getContent());
-    }
-
-    public function testOutputWithVarExport(): void
-    {
-        $testFile = $this->createTestFile('var_export', '<?php
-            $data = ["a" => 1, "b" => 2];
-            var_export($data);
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/var_export.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString("'a' => 1", $response->getContent());
-        $this->assertStringContainsString("'b' => 2", $response->getContent());
-    }
-
-    public function testOutputOnShutdown(): void
-    {
-        $testFile = $this->createTestFile('shutdown_output', '<?php
-            echo "Before shutdown";
-            register_shutdown_function(function() {
-                echo " - Shutdown output";
-            });
-            echo " - After registration";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/shutdown_output.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertStringContainsString('Before shutdown', $response->getContent());
-        $this->assertStringContainsString('After registration', $response->getContent());
-        $this->assertStringContainsString('Shutdown output', $response->getContent());
-    }
-
-    public function testMultipleShutdownFunctions(): void
-    {
-        $testFile = $this->createTestFile('multi_shutdown', '<?php
-            register_shutdown_function(function() {
-                echo "[first]";
-            });
-            register_shutdown_function(function() {
-                echo "[second]";
-            });
-            register_shutdown_function(function() {
-                echo "[third]";
-            });
-            echo "Main content";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/multi_shutdown.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $content = $response->getContent();
-        $this->assertStringContainsString('Main content', $content);
-        $this->assertStringContainsString('[first]', $content);
-        $this->assertStringContainsString('[second]', $content);
-        $this->assertStringContainsString('[third]', $content);
-    }
-
-    public function testShutdownWithOutputBuffering(): void
-    {
-        $testFile = $this->createTestFile('shutdown_ob', '<?php
-            ob_start();
-            echo "Buffered content";
-            register_shutdown_function(function() {
-                echo " - Shutdown";
-            });
-            $buffered = ob_get_clean();
-            echo "After clean: " . $buffered;
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/shutdown_ob.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $content = $response->getContent();
-        $this->assertStringContainsString('After clean: Buffered content', $content);
-        $this->assertStringContainsString('Shutdown', $content);
-    }
-
-    // Target Script Error Tests
-    public function testTargetScriptSyntaxError(): void
-    {
-        $testFile = $this->createTestFile('syntax_error', '<?php
-            echo "Before error"
-            echo "Missing semicolon above";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/syntax_error.php');
-
-        // Script should fail - check that we get the error info
-        $this->assertNotEquals(0, $response->getProcess()->getExitCode());
-        $errorOutput = $response->getProcess()->getErrorOutput();
-        $this->assertStringContainsString('syntax error', $errorOutput);
-    }
-
-    public function testTargetScriptUndefinedFunction(): void
-    {
-        $testFile = $this->createTestFile('undefined_func', '<?php
-            echo "Before call";
-            this_function_does_not_exist();
-            echo "After call";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/undefined_func.php');
-
-        // Output before the error should be captured
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before call', $content);
-        // Error is captured in output (bootstrap handles errors)
-        $this->assertStringContainsString('this_function_does_not_exist', $content);
-        $this->assertStringNotContainsString('After call', $content);
-    }
-
-    public function testTargetScriptUncaughtException(): void
-    {
-        $testFile = $this->createTestFile('uncaught_exception', '<?php
-            echo "Before exception";
-            throw new RuntimeException("Test uncaught exception");
-            echo "After exception";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/uncaught_exception.php');
-
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before exception', $content);
-        // Error is captured in output (bootstrap handles errors)
-        $this->assertStringContainsString('RuntimeException', $content);
-        $this->assertStringContainsString('Test uncaught exception', $content);
-        $this->assertStringNotContainsString('After exception', $content);
-    }
-
-    public function testTargetScriptCaughtException(): void
-    {
-        $testFile = $this->createTestFile('caught_exception', '<?php
-            echo "Before try";
-            try {
-                throw new RuntimeException("Caught this");
-            } catch (RuntimeException $e) {
-                echo " - Caught: " . $e->getMessage();
-            }
-            echo " - After catch";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/caught_exception.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before try', $content);
-        $this->assertStringContainsString('Caught: Caught this', $content);
-        $this->assertStringContainsString('After catch', $content);
-    }
-
-    public function testTargetScriptWarning(): void
-    {
-        $testFile = $this->createTestFile('php_warning', '<?php
-            echo "Before warning";
-            $arr = [];
-            echo $arr["nonexistent"]; // Undefined array key warning
-            echo " - After warning";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/php_warning.php');
-
-        // Script continues after warning
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before warning', $content);
-        $this->assertStringContainsString('After warning', $content);
-    }
-
-    public function testTargetScriptNotice(): void
-    {
-        $testFile = $this->createTestFile('php_notice', '<?php
-            error_reporting(E_ALL);
-            echo "Before notice";
-            echo $undefined_variable; // Undefined variable warning
-            echo " - After notice";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/php_notice.php');
-
-        // Script continues after notice
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before notice', $content);
-        $this->assertStringContainsString('After notice', $content);
-    }
-
-    public function testTargetScriptDivisionByZero(): void
-    {
-        $testFile = $this->createTestFile('div_zero', '<?php
-            echo "Before division";
-            $result = 1 / 0;
-            echo " - Result: " . $result;
-            echo " - After division";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/div_zero.php');
-
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before division', $content);
-        // DivisionByZeroError is thrown in PHP 8 and captured in output
-        $this->assertStringContainsString('DivisionByZeroError', $content);
-        $this->assertStringNotContainsString('After division', $content);
-    }
-
-    public function testTargetScriptDieWithMessage(): void
-    {
-        $testFile = $this->createTestFile('die_message', '<?php
-            echo "Before die";
-            die(" - Goodbye!");
-            echo "After die";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/die_message.php');
-
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before die', $content);
-        $this->assertStringContainsString('Goodbye!', $content);
-        $this->assertStringNotContainsString('After die', $content);
-    }
-
-    public function testTargetScriptExitWithCode(): void
-    {
-        $testFile = $this->createTestFile('exit_code', '<?php
-            echo "Exiting with code";
-            exit(42);
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/exit_code.php');
-
-        $this->assertStringContainsString('Exiting with code', $response->getContent());
-        $this->assertEquals(42, $response->getProcess()->getExitCode());
-    }
-
-    public function testTargetScriptCustomErrorHandler(): void
-    {
-        $testFile = $this->createTestFile('custom_error', '<?php
-            set_error_handler(function($errno, $errstr) {
-                echo "[CUSTOM ERROR: $errstr]";
-                return true;
-            });
-            echo "Before trigger";
-            trigger_error("Custom triggered error", E_USER_WARNING);
-            echo " - After trigger";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/custom_error.php');
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before trigger', $content);
-        $this->assertStringContainsString('CUSTOM ERROR: Custom triggered error', $content);
-        $this->assertStringContainsString('After trigger', $content);
-    }
-
-    public function testTargetScriptCustomExceptionHandler(): void
-    {
-        $testFile = $this->createTestFile('custom_exception', '<?php
-            set_exception_handler(function($e) {
-                echo "[CAUGHT BY HANDLER: " . $e->getMessage() . "]";
-            });
-            echo "Before throw";
-            throw new Exception("Handled exception");
-            echo "After throw";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/custom_exception.php');
-
-        $content = $response->getContent();
-        $this->assertStringContainsString('Before throw', $content);
-        $this->assertStringContainsString('CAUGHT BY HANDLER: Handled exception', $content);
-        $this->assertStringNotContainsString('After throw', $content);
-    }
-
-    public function testTargetScriptErrorInShutdown(): void
-    {
-        $testFile = $this->createTestFile('shutdown_error', '<?php
-            register_shutdown_function(function() {
-                echo "[Shutdown start]";
-                trigger_error("Error in shutdown", E_USER_WARNING);
-                echo "[Shutdown end]";
-            });
-            echo "Main content";
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/shutdown_error.php');
-
-        $content = $response->getContent();
-        $this->assertStringContainsString('Main content', $content);
-        $this->assertStringContainsString('Shutdown start', $content);
-        $this->assertStringContainsString('Shutdown end', $content);
-    }
-
     public function testPhpFileRoutingWithServerVariables(): void
     {
         // Create a PHP file that outputs server variables
@@ -705,83 +177,6 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('/admin/dashboard.php', $data['SCRIPT_NAME']);
         $this->assertEquals('/admin/dashboard.php', $data['PHP_SELF']);
         $this->assertStringEndsWith('/admin/dashboard.php', $data['SCRIPT_FILENAME']);
-    }
-
-    public function testParentEnvVarsNotInheritedByDefault(): void
-    {
-        $testFile = $this->createTestFile('env_test', '<?php
-            echo json_encode([
-                "server" => $_SERVER["N5S_HTTP_CLI_TEST_VAR"] ?? null,
-            ]);
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $previousServer = $_SERVER['N5S_HTTP_CLI_TEST_VAR'] ?? null;
-        $_SERVER['N5S_HTTP_CLI_TEST_VAR'] = 'test_value_123';
-
-        try {
-            $response = $client->request('GET', 'http://localhost/env_test.php');
-            $data = json_decode($response->getContent(), true);
-
-            $this->assertNull($data['server'], '$_SERVER should not contain parent env var without InheritEnvGlobalsHandler');
-        } finally {
-            if ($previousServer === null) {
-                unset($_SERVER['N5S_HTTP_CLI_TEST_VAR']);
-            } else {
-                $_SERVER['N5S_HTTP_CLI_TEST_VAR'] = $previousServer;
-            }
-        }
-    }
-
-    public function testParentEnvVarsInheritedWithHandler(): void
-    {
-        $testFile = $this->createTestFile('env_test_inherit', '<?php
-            echo json_encode([
-                "server" => $_SERVER["N5S_HTTP_CLI_TEST_VAR"] ?? null,
-                "getenv" => getenv("N5S_HTTP_CLI_TEST_VAR") ?: null,
-            ]);
-        ?>');
-        $client = new Client(
-            documentRoot: $this->testDocumentRoot,
-            file: $testFile,
-            globalsHandler: new InheritEnvGlobalsHandler(),
-        );
-
-        $previousValue = getenv('N5S_HTTP_CLI_TEST_VAR');
-        $previousServer = $_SERVER['N5S_HTTP_CLI_TEST_VAR'] ?? null;
-        putenv('N5S_HTTP_CLI_TEST_VAR=test_value_123');
-        $_SERVER['N5S_HTTP_CLI_TEST_VAR'] = 'test_value_123';
-
-        try {
-            $response = $client->request('GET', 'http://localhost/env_test_inherit.php');
-            $data = json_decode($response->getContent(), true);
-
-            $this->assertEquals('test_value_123', $data['server'], '$_SERVER should contain inherited env var');
-            $this->assertEquals('test_value_123', $data['getenv'], 'getenv() should return inherited env var');
-        } finally {
-            if ($previousValue === false) {
-                putenv('N5S_HTTP_CLI_TEST_VAR');
-            } else {
-                putenv("N5S_HTTP_CLI_TEST_VAR={$previousValue}");
-            }
-            if ($previousServer === null) {
-                unset($_SERVER['N5S_HTTP_CLI_TEST_VAR']);
-            } else {
-                $_SERVER['N5S_HTTP_CLI_TEST_VAR'] = $previousServer;
-            }
-        }
-    }
-
-    public function testPhpSapiNameReturnsCgiFcgi(): void
-    {
-        $testFile = $this->createTestFile('sapi_name', '<?php
-            echo php_sapi_name();
-        ?>');
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request('GET', 'http://localhost/sapi_name.php');
-
-        $this->assertEquals('cgi-fcgi', $response->getContent());
     }
 
     // GET Parameters Tests
@@ -1076,18 +471,14 @@ class ClientTest extends AbstractHttpCliTestCase
     public function testRequestWithNoHeaders(): void
     {
         $testFile = $this->createTestFile('headers_none_test', '<?php
-            $httpHeaders = array_filter($_SERVER, fn($key) => str_starts_with($key, "HTTP_"), ARRAY_FILTER_USE_KEY);
-            echo json_encode(["count" => count($httpHeaders)]);
+            echo json_encode(array_filter($_SERVER, fn($key) => str_starts_with($key, "HTTP_"), ARRAY_FILTER_USE_KEY));
         ');
 
         $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
         $response = $client->request(method: 'GET', url: 'http://localhost/headers_none_test.php');
 
         $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-        // Should be 0 or very minimal system headers
-        $this->assertIsInt($decoded['count']);
+        $this->assertSame('{"HTTP_HOST":"localhost"}', $response->getContent());
     }
 
     // Combined Tests (GET + Headers)
@@ -1598,11 +989,6 @@ class ClientTest extends AbstractHttpCliTestCase
                 'baz' => 'value',
             ],
         ];
-
-        yield 'empty post data' => [
-            'postData' => [],
-            'expected' => [],
-        ];
     }
 
     public function testPostDataViaFormParamsMethod(): void
@@ -1941,7 +1327,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "request" => $_REQUEST,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile, phpExecutable: $this->phpWithIni('-d request_order=GP'));
+        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile, server: new BuiltInServer(phpOptions: ['-d', 'request_order=GP']));
         $options = RequestOptions::create()
             ->query([
                 'get_param' => 'get_value',
@@ -1985,7 +1371,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "request" => $_REQUEST,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile, phpExecutable: $this->phpWithIni('-d request_order=GP'));
+        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile, server: new BuiltInServer(phpOptions: ['-d', 'request_order=GP']));
         $options = RequestOptions::create()
             ->query([
                 'key' => 'from_get',
@@ -2011,37 +1397,6 @@ class ClientTest extends AbstractHttpCliTestCase
 
         // With request_order=GP, POST comes last and wins
         $this->assertSame('from_post', $decoded['request']['key']);
-    }
-
-    public function testPostDataWithoutContentType(): void
-    {
-        $testFile = $this->createJsonEchoFile('post_no_ctype_test', '[
-            "post" => $_POST,
-            "content_type" => $_SERVER["CONTENT_TYPE"] ?? null,
-        ]');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->formParams([
-                'key' => 'value',
-            ])
-            ->build();
-
-        $response = $client->request(
-            method: 'POST',
-            url: 'http://localhost/post_no_ctype_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-
-        // Verify Content-Type is automatically set for form params
-        $this->assertEquals('application/x-www-form-urlencoded', $decoded['content_type']);
-        $this->assertEquals([
-            'key' => 'value',
-        ], $decoded['post']);
     }
 
     public function testJsonPostDataWithCustomContentType(): void
@@ -2097,330 +1452,87 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertTrue($decoded['post_empty']);
     }
 
-    // Timeout Tests
-
-    #[DataProvider('basicTimeoutConfigurationProvider')]
-    public function testBasicTimeoutConfiguration(float $timeout): void
+    /**
+     * The limit of the timeout is tested with the server.
+     *
+     * @param array<string, mixed> $session
+     */
+    #[DataProvider('transferOptionsProvider')]
+    public function testTheTimeoutAndTheSessionAreNotPartOfTheRequest(?RequestOptions $options, float $timeout, array $session): void
     {
-        // Create a fast-executing script
-        $testFile = $this->createTestFile('timeout_config_test', '<?php
-            echo json_encode([
-                "success" => true,
-                "message" => "Script completed successfully"
-            ]);
-        ');
+        $server = new class() implements ServerInterface {
+            public ?TransferOptions $options = null;
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout($timeout)
-            ->build();
+            public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
+            {
+                $this->options = $options;
 
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/timeout_config_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-        $this->assertTrue($decoded['success']);
-
-        // Verify timeout was applied to the process
-        $process = $response->getProcess();
-        $this->assertEquals($timeout, $process->getTimeout());
-    }
-
-    public static function basicTimeoutConfigurationProvider(): iterable
-    {
-        yield 'one second timeout' => [
-            'timeout' => 1.0,
-        ];
-        yield 'five second timeout' => [
-            'timeout' => 5.0,
-        ];
-        yield 'ten second timeout' => [
-            'timeout' => 10.0,
-        ];
-        yield 'fractional timeout' => [
-            'timeout' => 2.5,
-        ];
-    }
-
-    public function testTimeoutWithNoValueUsesDefaultBehavior(): void
-    {
-        $testFile = $this->createTestFile('timeout_default_test', '<?php
-            echo json_encode(["status" => "ok"]);
-        ');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        // No timeout specified - should use Symfony Process default (60 seconds)
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/timeout_default_test.php'
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-
-        // Verify default timeout (Symfony Process uses 60 seconds by default)
-        $process = $response->getProcess();
-        $this->assertEquals(60.0, $process->getTimeout());
-    }
-
-    public function testTimeoutExceptionHandling(): void
-    {
-        // Create a script that sleeps longer than the timeout
-        $testFile = $this->createTestFile('timeout_exceed_test', '<?php
-            echo "Starting...";
-            flush();
-            sleep(5); // Sleep for 5 seconds
-            echo "This should not be reached";
-        ');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout(0.5) // Timeout after 0.5 seconds
-            ->build();
-
-        $this->expectException(Exception::class);
-        $this->expectExceptionMessage('timed out');
-
-        $client->request(
-            method: 'GET',
-            url: 'http://localhost/timeout_exceed_test.php',
-            options: $options
-        );
-    }
-
-    public function testTimeoutPartialOutputCaptured(): void
-    {
-        // Create a script that outputs something before timeout
-        $testFile = $this->createTestFile('timeout_partial_test', '<?php
-            echo "Partial output before timeout";
-            flush();
-            sleep(5); // This will cause timeout
-            echo "This will not be reached";
-        ');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout(0.5)
-            ->build();
-
-        try {
-            $client->request(
-                method: 'GET',
-                url: 'http://localhost/timeout_partial_test.php',
-                options: $options
-            );
-            $this->fail('Expected Exception to be thrown');
-        } catch (Exception $e) {
-            $this->assertStringContainsString('timed out', $e->getMessage());
-            // Note: Partial output capture is verified in Client implementation
-            // The exception handler calls $e->getProcess()->getOutput()
-        }
-    }
-
-    #[DataProvider('shortTimeoutProvider')]
-    public function testVeryShortTimeouts(float $timeout): void
-    {
-        // Create a minimal script that should execute within very short timeouts
-        $testFile = $this->createTestFile('timeout_short_test', '<?php
-            echo "quick";
-        ');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout($timeout)
-            ->build();
-
-        // Very short timeouts might succeed or fail depending on system load
-        // We just verify the timeout is properly set
-        try {
-            $response = $client->request(
-                method: 'GET',
-                url: 'http://localhost/timeout_short_test.php',
-                options: $options
-            );
-
-            // If successful, verify the timeout was applied
-            $this->assertEquals($timeout, $response->getProcess()->getTimeout());
-        } catch (Exception $e) {
-            // Timeout is acceptable for very short durations
-            $this->assertStringContainsString('timed out', $e->getMessage());
-        }
-    }
-
-    public static function shortTimeoutProvider(): iterable
-    {
-        yield 'very short 0.1 seconds' => [
-            'timeout' => 0.1,
-        ];
-        yield 'very short 0.2 seconds' => [
-            'timeout' => 0.2,
-        ];
-        yield 'half second' => [
-            'timeout' => 0.5,
-        ];
-    }
-
-    public function testLongTimeoutConfiguration(): void
-    {
-        // Test that long timeouts can be configured (without waiting)
-        $testFile = $this->createTestFile('timeout_long_test', '<?php
-            echo json_encode(["configured" => true]);
-        ');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout(120.0) // 2 minutes
-            ->build();
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/timeout_long_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertEquals(120.0, $response->getProcess()->getTimeout());
-    }
-
-    public function testInvalidTimeoutThrowsException(): void
-    {
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Timeout must be positive');
-
-        RequestOptions::create()
-            ->timeout(-1.0)
-            ->build();
-    }
-
-    public function testZeroTimeoutThrowsException(): void
-    {
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Timeout must be positive');
-
-        RequestOptions::create()
-            ->timeout(0.0)
-            ->build();
-    }
-
-    public function testTimeoutWithSlowExecutionVsIdleScript(): void
-    {
-        // Test 1: Script that executes slowly (continuous work)
-        $slowExecutionFile = $this->createTestFile('timeout_slow_execution', '<?php
-            $result = 0;
-            // Busy loop that takes time but keeps executing
-            for ($i = 0; $i < 10000000; $i++) {
-                $result += $i;
+                throw new TransportException('Nothing runs');
             }
-            echo json_encode(["result" => $result]);
-        ');
 
-        // Test 2: Script that is idle (sleeping)
-        $idleFile = $this->createTestFile('timeout_idle_script', '<?php
-            echo "Starting...";
-            flush();
-            sleep(3); // Idle for 3 seconds
-            echo json_encode(["status" => "completed"]);
-        ');
+            public function select(float $timeout): void
+            {
+            }
 
-        $client1 = new Client(documentRoot: $this->testDocumentRoot, file: $slowExecutionFile);
-        $client2 = new Client(documentRoot: $this->testDocumentRoot, file: $idleFile);
+            public function stop(Connection $connection): void
+            {
+            }
+        };
 
-        $options = RequestOptions::create()
-            ->timeout(1.0)
-            ->build();
-
-        // Slow execution might complete or timeout depending on system speed
         try {
-            $response = $client1->request(
-                method: 'GET',
-                url: 'http://localhost/timeout_slow_execution.php',
-                options: $options
-            );
-            // If it completes, that's fine - just verify timeout was set
-            $this->assertEquals(1.0, $response->getProcess()->getTimeout());
-        } catch (Exception $e) {
-            $this->assertStringContainsString('timed out', $e->getMessage());
+            (new Client($this->testDocumentRoot, server: $server))->request('GET', '/', $options);
+            $this->fail('The server was not asked');
+        } catch (TransportException $e) {
+            $this->assertSame('Nothing runs', $e->getMessage());
         }
 
-        // Idle script should definitely timeout
-        try {
-            $client2->request(
-                method: 'GET',
-                url: 'http://localhost/timeout_idle_script.php',
-                options: $options
-            );
-            $this->fail('Expected timeout exception for idle script');
-        } catch (Exception $e) {
-            $this->assertStringContainsString('timed out', $e->getMessage());
-        }
+        $this->assertEquals(new TransferOptions(timeout: $timeout, session: $session), $server->options);
     }
 
-    public function testTimeoutWithComplexRequest(): void
+    /**
+     * @return iterable<string, array{RequestOptions|null, float, array<string, mixed>}>
+     */
+    public static function transferOptionsProvider(): iterable
     {
-        // Test timeout works with POST data and headers
-        $testFile = $this->createTestFile('timeout_complex_test', '<?php
-            $input = json_decode(file_get_contents("php://input"), true);
-            echo json_encode([
-                "headers" => [
-                    "user_agent" => $_SERVER["HTTP_USER_AGENT"] ?? null,
-                    "custom" => $_SERVER["HTTP_X_CUSTOM"] ?? null,
-                ],
-                "received" => $input,
-            ]);
-        ');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout(5.0)
-            ->headers([
-                'User-Agent' => 'TimeoutTest/1.0',
-                'X-Custom' => 'CustomValue',
-            ])
-            ->json([
-                'test' => 'data',
-            ])
-            ->build();
-
-        $response = $client->request(
-            method: 'POST',
-            url: 'http://localhost/timeout_complex_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertEquals('TimeoutTest/1.0', $decoded['headers']['user_agent']);
-        $this->assertEquals([
-            'test' => 'data',
-        ], $decoded['received']);
-        $this->assertEquals(5.0, $response->getProcess()->getTimeout());
+        yield 'none' => [null, 60.0, []];
+        yield 'timeout' => [new RequestOptions(timeout: 2.5), 2.5, []];
+        yield 'no limit' => [new RequestOptions(timeout: 0.0), 0.0, []];
+        yield 'session' => [new RequestOptions(session: [
+            'a' => 1,
+        ]), 60.0, [
+            'a' => 1,
+        ]];
     }
 
-    public function testTimeoutWithBuilderOptions(): void
+    public function testATimeoutStopsTheScript(): void
     {
-        $testFile = $this->createTestFile('timeout_builder_test', '<?php
-            echo json_encode(["status" => "ok"]);
-        ');
+        $this->createTestFile('index', '<?php echo "Starting"; flush(); sleep(30);');
+        $client = new Client($this->testDocumentRoot);
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-        $options = RequestOptions::create()
-            ->timeout(3.5)
-            ->header('X-Test', 'Value')
-            ->build();
+        $this->expectException(TimeoutException::class);
+        $this->expectExceptionMessage('0.5 seconds');
 
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/timeout_builder_test.php',
-            options: $options
-        );
+        $client->request('GET', '/', new RequestOptions(timeout: 0.5));
+    }
 
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertEquals(3.5, $response->getProcess()->getTimeout());
+    public function testTheEnvironmentIsNotInTheServerParams(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode([getenv("PATH") !== false, isset($_SERVER["PATH"])]);');
+
+        $this->assertSame('[true,false]', (new Client($this->testDocumentRoot))->request('GET', '/')->getContent());
+    }
+
+    public function testRefusesServerParamsThatCanNotBeSent(): void
+    {
+        $this->createTestFile('index', '');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Serialization of 'Closure' is not allowed");
+
+        // @phpstan-ignore argument.type (the type is not checked at runtime)
+        (new Client($this->testDocumentRoot, serverParams: [
+            'A' => static fn (): int => 1,
+        ]))->request('GET', '/');
     }
 
     // Basic Authentication Tests
@@ -2845,34 +1957,6 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertEquals($userAgent, $decoded['HTTP_USER_AGENT']);
     }
 
-    public function testAuthOptionsMutualExclusivityInBuilder(): void
-    {
-        // Test that bearerToken clears basicAuth
-        $builder = RequestOptions::create()
-            ->basicAuth('user', 'pass')
-            ->bearerToken('token-123');
-
-        $options = $builder->build();
-
-        // bearerToken should have cleared basicAuth
-        $this->assertNull($options->basicAuth);
-        $this->assertEquals('token-123', $options->bearerToken);
-    }
-
-    public function testBasicAuthClearsBearerTokenInBuilder(): void
-    {
-        // Test that basicAuth clears bearerToken
-        $builder = RequestOptions::create()
-            ->bearerToken('token-123')
-            ->basicAuth('user', 'pass');
-
-        $options = $builder->build();
-
-        // basicAuth should have cleared bearerToken
-        $this->assertNull($options->bearerToken);
-        $this->assertEquals(['user', 'pass'], $options->basicAuth);
-    }
-
     public function testUserAgentWithOtherHeaders(): void
     {
         $testFile = $this->createGlobalEchoFile('ua_with_headers_test', '_SERVER');
@@ -2937,94 +2021,6 @@ class ClientTest extends AbstractHttpCliTestCase
             'key' => 'value',
             'data' => 'test',
         ], $decoded['post']);
-    }
-
-    public function testBasicAuthInToArrayMethod(): void
-    {
-        $options = RequestOptions::create()
-            ->basicAuth('user', 'secret')
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayHasKey('basic_auth', $array);
-        $this->assertEquals(['user', 'secret'], $array['basic_auth']);
-    }
-
-    public function testBearerTokenInToArrayMethod(): void
-    {
-        $options = RequestOptions::create()
-            ->bearerToken('my-token')
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayHasKey('bearer_token', $array);
-        $this->assertEquals('my-token', $array['bearer_token']);
-    }
-
-    public function testUserAgentInToArrayMethod(): void
-    {
-        $options = RequestOptions::create()
-            ->userAgent('MyAgent/1.0')
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayHasKey('user_agent', $array);
-        $this->assertEquals('MyAgent/1.0', $array['user_agent']);
-    }
-
-    public function testTimeoutInOptionsToArray(): void
-    {
-        // Test timeout is properly serialized to array
-        $options = RequestOptions::create()
-            ->timeout(7.5)
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayHasKey('timeout', $array);
-        $this->assertEquals(7.5, $array['timeout']);
-    }
-
-    public function testNullTimeoutNotInArray(): void
-    {
-        // When timeout is not set, it should not appear in array
-        $options = RequestOptions::create()
-            ->headers([
-                'X-Test' => 'Value',
-            ])
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayNotHasKey('timeout', $array);
-    }
-
-    public function testMultipleRequestsWithDifferentTimeouts(): void
-    {
-        // Verify that different requests can have different timeouts
-        $testFile1 = $this->createTestFile('timeout_multi1_test', '<?php
-            echo json_encode(["request" => 1]);
-        ');
-        $testFile2 = $this->createTestFile('timeout_multi2_test', '<?php
-            echo json_encode(["request" => 2]);
-        ');
-
-        $client1 = new Client(documentRoot: $this->testDocumentRoot, file: $testFile1);
-        $client2 = new Client(documentRoot: $this->testDocumentRoot, file: $testFile2);
-
-        $options1 = RequestOptions::create()->timeout(2.0)->build();
-        $options2 = RequestOptions::create()->timeout(5.0)->build();
-
-        $response1 = $client1->request('GET', 'http://localhost/timeout_multi1_test.php', $options1);
-        $response2 = $client2->request('GET', 'http://localhost/timeout_multi2_test.php', $options2);
-
-        $this->assertEquals(200, $response1->getStatusCode());
-        $this->assertEquals(200, $response2->getStatusCode());
-        $this->assertEquals(2.0, $response1->getProcess()->getTimeout());
-        $this->assertEquals(5.0, $response2->getProcess()->getTimeout());
     }
 
     // Cookie Tests
@@ -3299,41 +2295,6 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('user456', $decoded['user_id']);
     }
 
-    public function testCookiesInToArrayMethod(): void
-    {
-        $options = RequestOptions::create()
-            ->cookies([
-                'session' => 'abc123',
-                'user' => 'john',
-            ])
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayHasKey('cookies', $array);
-        $this->assertEquals([
-            'session' => 'abc123',
-            'user' => 'john',
-        ], $array['cookies']);
-    }
-
-    public function testCookiesWithBuilderMethod(): void
-    {
-        $options = RequestOptions::create()
-            ->cookies([
-                'token' => 'xyz789',
-            ])
-            ->header('X-Custom', 'Value')
-            ->build();
-
-        $this->assertEquals([
-            'token' => 'xyz789',
-        ], $options->cookies);
-        $this->assertEquals([
-            'X-Custom' => 'Value',
-        ], $options->headers);
-    }
-
     public function testCookiesWithAuthAndUserAgent(): void
     {
         $testFile = $this->createTestFile('cookie_full_test', '<?php
@@ -3490,42 +2451,9 @@ class ClientTest extends AbstractHttpCliTestCase
 
     // Session Tests
 
-    /**
-     * Test basic session data is passed correctly to $_SESSION
-     */
-    public function testBasicSessionData(): void
-    {
-        $testFile = $this->createJsonEchoFile('session_basic_test', '$_SESSION');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $sessionData = [
-            'user_id' => 123,
-            'username' => 'testuser',
-            'logged_in' => true,
-        ];
-
-        $options = RequestOptions::create()
-            ->session($sessionData)
-            ->build();
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/session_basic_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-        $this->assertEquals(123, $decoded['user_id']);
-        $this->assertEquals('testuser', $decoded['username']);
-        $this->assertTrue($decoded['logged_in']);
-    }
-
     public function testMultipleSessionValuesWithVariousDataTypes(): void
     {
-        $testFile = $this->createJsonEchoFile('session_types_test', '$_SESSION');
+        $testFile = $this->createTestFile('session_types_test', '<?php session_start(); echo json_encode($_SESSION);');
 
         $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
 
@@ -3585,7 +2513,7 @@ class ClientTest extends AbstractHttpCliTestCase
     public function testSessionWithOtherOptions(): void
     {
         $testFile = $this->createJsonEchoFile('session_combined_test', '[
-            "session" => $_SESSION,
+            "session" => session_start() ? $_SESSION : null,
             "cookies" => $_COOKIE,
             "post" => $_POST,
         ]');
@@ -3636,8 +2564,8 @@ class ClientTest extends AbstractHttpCliTestCase
     public function testEmptySessionArray(): void
     {
         $testFile = $this->createJsonEchoFile('session_empty_test', '[
-            "session" => $_SESSION,
-            "count" => count($_SESSION),
+            "before" => isset($_SESSION),
+            "session" => session_start() ? $_SESSION : null,
         ]');
 
         $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
@@ -3656,8 +2584,10 @@ class ClientTest extends AbstractHttpCliTestCase
         $decoded = json_decode($response->getContent(), true);
         $this->assertIsArray($decoded);
 
-        $this->assertEmpty($decoded['session']);
-        $this->assertEquals(0, $decoded['count']);
+        $this->assertSame([
+            'before' => false,
+            'session' => [],
+        ], $decoded);
     }
 
     /**
@@ -3709,139 +2639,6 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertNotEmpty($decoded['session_id']);
     }
 
-    /**
-     * Test no session data set results in empty session array
-     */
-    public function testNoSessionDataResultsInEmptyArray(): void
-    {
-        $testFile = $this->createJsonEchoFile('session_none_test', '[
-            "session" => $_SESSION,
-            "count" => count($_SESSION),
-        ]');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/session_none_test.php'
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-
-        $this->assertEmpty($decoded['session']);
-        $this->assertEquals(0, $decoded['count']);
-    }
-
-    /**
-     * Test session data in toArray method
-     */
-    public function testSessionInToArrayMethod(): void
-    {
-        $sessionData = [
-            'user_id' => 456,
-            'role' => 'editor',
-        ];
-
-        $options = RequestOptions::create()
-            ->session($sessionData)
-            ->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayHasKey('session', $array);
-        $this->assertSame($sessionData, $array['session']);
-    }
-
-    /**
-     * Test session data with builder method
-     */
-    public function testSessionWithBuilderMethod(): void
-    {
-        $sessionData = [
-            'user_id' => 789,
-            'permissions' => ['read', 'write'],
-        ];
-
-        $options = RequestOptions::create()
-            ->session($sessionData)
-            ->build();
-
-        $this->assertSame($sessionData, $options->session);
-    }
-
-    /**
-     * Test session with authentication headers
-     */
-    public function testSessionWithAuthAndUserAgent(): void
-    {
-        $testFile = $this->createJsonEchoFile('session_auth_test', '[
-            "session" => $_SESSION,
-            "auth_header" => $_SERVER["HTTP_AUTHORIZATION"] ?? null,
-            "user_agent" => $_SERVER["HTTP_USER_AGENT"] ?? null,
-        ]');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $options = RequestOptions::create()
-            ->session([
-                'authenticated' => true,
-                'user_id' => 999,
-            ])
-            ->bearerToken('secret-token-123')
-            ->userAgent('Client/1.0')
-            ->build();
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/session_auth_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-
-        // Verify session
-        $this->assertTrue($decoded['session']['authenticated']);
-        $this->assertEquals(999, $decoded['session']['user_id']);
-
-        // Verify auth header
-        $this->assertSame('Bearer secret-token-123', $decoded['auth_header']);
-
-        // Verify user agent
-        $this->assertSame('Client/1.0', $decoded['user_agent']);
-    }
-
-    /**
-     * Test session builder method allows fluent interface
-     */
-    public function testSessionBuilderMethodChaining(): void
-    {
-        $testFile = $this->createJsonEchoFile('session_builder_test', '$_SESSION');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/session_builder_test.php',
-            options: RequestOptions::create()
-                ->session([
-                    'step1' => 'complete',
-                ])
-                ->header('X-Custom', 'value')
-                ->queryParam('test', 'param')
-                ->build()
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-
-        $this->assertSame('complete', $decoded['step1']);
-    }
-
     public function testSessionModificationInTargetScript(): void
     {
         // Create a test file that modifies session data
@@ -3890,141 +2687,6 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertSame('new_value', $decoded['modified']['new_key']);
         $this->assertEquals(12345, $decoded['modified']['user_id']); // Overridden value
         $this->assertSame('data', $decoded['modified']['existing']); // Still present
-    }
-
-    /**
-     * Data provider for session data with various structures
-     */
-    public static function sessionDataTypesProvider(): array
-    {
-        return [
-            'simple_array' => [
-                [
-                    'key1' => 'value1',
-                    'key2' => 'value2',
-                ],
-                [
-                    'key1' => 'value1',
-                    'key2' => 'value2',
-                ],
-            ],
-            'numeric_keys' => [
-                [
-                    0 => 'first',
-                    1 => 'second',
-                    2 => 'third',
-                ],
-                [
-                    0 => 'first',
-                    1 => 'second',
-                    2 => 'third',
-                ],
-            ],
-            'mixed_types' => [
-                [
-                    'str' => 'text',
-                    'num' => 123,
-                    'bool' => false,
-                    'arr' => [1, 2],
-                ],
-                [
-                    'str' => 'text',
-                    'num' => 123,
-                    'bool' => false,
-                    'arr' => [1, 2],
-                ],
-            ],
-            'deeply_nested' => [
-                [
-                    'a' => [
-                        'b' => [
-                            'c' => [
-                                'd' => 'deep',
-                            ],
-                        ],
-                    ],
-                ],
-                [
-                    'a' => [
-                        'b' => [
-                            'c' => [
-                                'd' => 'deep',
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ];
-    }
-
-    /**
-     * Test session with various data type structures
-     */
-    #[DataProvider('sessionDataTypesProvider')]
-    public function testSessionWithVariousDataTypes(array $sessionData, array $expected): void
-    {
-        $testFile = $this->createJsonEchoFile('session_data_types_test', '$_SESSION');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        $options = RequestOptions::create()
-            ->session($sessionData)
-            ->build();
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/session_data_types_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-        $this->assertSame($expected, $decoded);
-    }
-
-    /**
-     * Test empty session does not appear in toArray when empty
-     */
-    public function testEmptySessionNotInToArray(): void
-    {
-        $options = RequestOptions::create()->build();
-
-        $array = $options->toArray();
-
-        $this->assertArrayNotHasKey('session', $array);
-    }
-
-    public function testSessionOverwritingWithBuilderMethod(): void
-    {
-        $testFile = $this->createJsonEchoFile('session_overwrite_test', '$_SESSION');
-
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
-
-        // Create builder and set session multiple times
-        $options = RequestOptions::create()
-            ->session([
-                'initial' => 'data',
-            ])
-            ->session([
-                'final' => 'data',
-            ]) // This should replace the previous session data
-            ->build();
-
-        $response = $client->request(
-            method: 'GET',
-            url: 'http://localhost/session_overwrite_test.php',
-            options: $options
-        );
-
-        $this->assertEquals(200, $response->getStatusCode());
-        $decoded = json_decode($response->getContent(), true);
-        $this->assertIsArray($decoded);
-
-        // Should only have the final session data
-        $this->assertArrayNotHasKey('initial', $decoded);
-        $this->assertArrayHasKey('final', $decoded);
-        $this->assertSame('data', $decoded['final']);
     }
 
     // Session Persistence Tests

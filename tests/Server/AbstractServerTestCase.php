@@ -21,7 +21,7 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
      */
     protected function createServer(array $phpOptions = [], array $environment = []): BuiltInServer
     {
-        return new BuiltInServer($this->getDocumentRoot(), PHP_BINARY, $phpOptions, $environment);
+        return new BuiltInServer(PHP_BINARY, $phpOptions, $environment);
     }
 
     protected function getDocumentRoot(): string
@@ -34,7 +34,7 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         $resolver = new ScriptResolver($this->getDocumentRoot(), 'index.php');
         $script = $resolver->resolvePath(Url::parse($request->url)->path) ?? $resolver->resolveFile();
 
-        return $server->start($request, $script, ServerParams::fromRequest($request, $script, $this->getDocumentRoot()), $options, $maxHostConnections);
+        return $server->start($request, $script, $this->getDocumentRoot(), ServerParams::fromRequest($request, $script, $this->getDocumentRoot()), $options, $maxHostConnections);
     }
 
     protected function wait(BuiltInServer $server, Connection ...$connections): void

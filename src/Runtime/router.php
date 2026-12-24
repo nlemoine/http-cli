@@ -119,7 +119,7 @@ use n5s\HttpCli\Runtime\ArraySessionHandler;
 
     // As the other servers do: the built-in one stays in the directory where it was started
     if (function_exists('chdir')) {
-        chdir(dirname($context['script']));
+        chdir($context['directory']);
     }
 
     return $context['script'];

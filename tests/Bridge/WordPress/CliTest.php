@@ -11,6 +11,7 @@ use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Response\Response;
+use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -459,7 +460,7 @@ class CliTest extends AbstractHttpCliTestCase
     {
         file_put_contents($this->testDocumentRoot . '/app.css', 'body{}');
         $options = [
-            'transport' => new Cli(new Client($this->testDocumentRoot, phpExecutable: 'there-is-no-php-here', staticFiles: new StaticFiles())),
+            'transport' => new Cli(new Client($this->testDocumentRoot, staticFiles: new StaticFiles(), server: new BuiltInServer('there-is-no-php-here'))),
         ];
 
         $response = Requests::get('http://localhost/app.css', [], $options);

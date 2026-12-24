@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Tests;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Response\Response;
+use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 
@@ -22,7 +23,7 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
     {
         parent::setUp();
 
-        $this->createTestFile('index', '<?php echo "front controller ", $_SERVER["REQUEST_METHOD"], " ", $_SERVER["REQUEST_URI"];');
+        $this->createTestFile('index', '<?php header("X-Front-Controller: yes"); echo "front controller ", $_SERVER["REQUEST_METHOD"], " ", $_SERVER["REQUEST_URI"];');
         $this->createDirectory('assets');
         file_put_contents($this->testDocumentRoot . '/assets/app.css', self::CSS);
     }
@@ -37,8 +38,10 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
     public function testStaticFileIsServedWithoutStartingPhp(): void
     {
         touch($this->testDocumentRoot . '/assets/app.css', 1_700_000_000);
+        // This server would throw when it looks for PHP
+        $client = new Client($this->testDocumentRoot, staticFiles: new StaticFiles(), server: new BuiltInServer($this->tempDir . '/missing-php'));
 
-        $response = $this->client()->request('GET', 'http://localhost/assets/app.css');
+        $response = $client->request('GET', 'http://localhost/assets/app.css');
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame(self::CSS, $response->getContent());
@@ -51,7 +54,6 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
             $response->getHeaders()
         );
         $this->assertSame([], $response->getSession());
-        $this->assertFalse($response->getProcess()->isStarted());
     }
 
     public function testBinaryFileIsServedUnchanged(): void
@@ -86,7 +88,6 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         $this->assertSame('', $response->getContent());
         $this->assertContains('Content-Type: text/css; charset=UTF-8', $response->getHeaders());
         $this->assertContains('Content-Length: ' . strlen(self::CSS), $response->getHeaders());
-        $this->assertFalse($response->getProcess()->isStarted());
     }
 
     /**
@@ -145,7 +146,6 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         $response = $this->client()->request('GET', 'http://localhost/script.php');
 
         $this->assertSame('executed', $response->getContent());
-        $this->assertTrue($response->getProcess()->isStarted());
     }
 
     #[DataProvider('pathsForTheFrontControllerProvider')]
@@ -178,8 +178,16 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         yield 'hidden file' => ['/.env'];
         yield 'backup of a PHP script' => ['/config.php.bak'];
         yield 'PHP script with an uppercase extension' => ['/secret.PHP'];
-        yield 'file above the document root' => ['/assets/%2e%2e/%2e%2e/outside.css'];
         yield 'symlink leaving the document root' => ['/assets/link.css'];
+    }
+
+    public function testFileAboveTheDocumentRootReturns404(): void
+    {
+        file_put_contents($this->tempDir . '/outside.css', 'SECRET');
+
+        $response = $this->client()->request('GET', 'http://localhost/assets/%2e%2e/%2e%2e/outside.css');
+
+        $this->assertSame([404, "File not found.\n"], [$response->getStatusCode(), $response->getContent()]);
     }
 
     public function testSymlinkLeadingToAnAllowedRootIsServed(): void
@@ -226,7 +234,7 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
             chmod($this->testDocumentRoot . '/assets/app.css', 0644);
         }
 
-        $this->assertFrontController($method . ' /assets/app.css', $response);
+        $this->assertContains('X-Front-Controller: yes', $response->getHeaders());
     }
 
     /**
@@ -276,7 +284,6 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         $response = $client->request('GET', 'http://localhost/admin/run.php');
 
         $this->assertSame(404, $response->getStatusCode());
-        $this->assertFalse($response->getProcess()->isStarted());
     }
 
     public function testReleaseLinkPointedElsewhereIsFollowedAtTheNextRequest(): void
@@ -319,14 +326,11 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         $this->assertSame(self::CSS, $response->getContent());
     }
 
-    public function testMissingStaticFileWithoutAFrontControllerThrows(): void
+    public function testMissingStaticFileWithoutAFrontControllerReturns404(): void
     {
         $client = new Client($this->testDocumentRoot, file: null, staticFiles: new StaticFiles());
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('No file to execute');
-
-        $client->request('GET', 'http://localhost/assets/missing.css');
+        $this->assertSame(404, $client->request('GET', 'http://localhost/assets/missing.css')->getStatusCode());
     }
 
     public function testNonExistentDocumentRootThrows(): void
@@ -358,6 +362,5 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
     private function assertFrontController(string $expectedRequest, Response $response): void
     {
         $this->assertSame('front controller ' . $expectedRequest, $response->getContent());
-        $this->assertTrue($response->getProcess()->isStarted());
     }
 }

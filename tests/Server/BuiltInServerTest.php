@@ -785,6 +785,52 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->assertNothingIsLeft();
     }
 
+    public function testRunsTheScriptsOfSeveralDocumentRoots(): void
+    {
+        $server = $this->createServer();
+        $connections = [];
+
+        foreach (['a', 'b'] as $name) {
+            $documentRoot = $this->createDirectory($name);
+            $file = $this->createTestFile($name . '/index', '<?php echo basename(getcwd()), basename($_SERVER["DOCUMENT_ROOT"]);');
+            $connections[] = $server->start(new Request('GET', '/'), new Script((string) realpath($file), '/index.php'), $documentRoot, [
+                'DOCUMENT_ROOT' => $documentRoot,
+            ]);
+        }
+
+        $this->wait($server, ...$connections);
+
+        $this->assertSame(['aa', 'bb'], array_map(static fn (Connection $connection): string => $connection->getContent(), $connections));
+    }
+
+    public function testACloneIsAnotherServerWithTheSameParameters(): void
+    {
+        $this->createTestFile('index', <<<'PHP'
+            <?php
+            for ($i = 0; isset($_GET['wait']) && $i < 1000 && ! is_file(dirname(__DIR__) . '/done'); $i++) {
+                usleep(10000);
+            }
+            session_start();
+            echo ini_get('memory_limit'), getenv('A'), ' ', ini_get('session.save_path');
+            PHP);
+        $server = $this->createServer(['-d', 'memory_limit=99M'], [
+            'A' => 'a',
+        ]);
+        $connection = $this->start($server, new Request('GET', '/?wait'));
+
+        $clone = clone $server;
+        [$parameters, $directory] = explode(' ', $this->send($clone, new Request('GET', '/'))->getContent(), 2);
+        unset($clone);
+        touch($this->tempDir . '/done');
+        $this->wait($server, $connection);
+        [$originalParameters, $originalDirectory] = explode(' ', $connection->getContent(), 2);
+
+        $this->assertSame(['99Ma', '99Ma'], [$originalParameters, $parameters]);
+        $this->assertNotSame($originalDirectory, $directory);
+        $this->assertDirectoryDoesNotExist($directory);
+        $this->assertDirectoryExists($originalDirectory);
+    }
+
     /**
      * The copy would remove the files of the original.
      */
@@ -929,6 +975,49 @@ final class BuiltInServerTest extends AbstractServerTestCase
         ], ''];
     }
 
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('sessionHeadersProvider')]
+    public function testTheHeadersOfAGivenSession(string $code, array $expected, ?string $cookie = null): void
+    {
+        $this->createTestFile('index', '<?php session_cache_limiter(""); ' . $code);
+        $server = $this->createServer([
+            '-d', 'expose_php=0',
+            // The default values before PHP 8.6
+            '-d', 'session.cookie_httponly=0',
+            '-d', 'session.cookie_samesite=',
+            '-d', 'session.use_strict_mode=0',
+        ]);
+
+        $connection = $this->send($server, new Request('GET', '/', $cookie === null ? [] : [['Cookie', $cookie]]), new TransferOptions(session: []));
+
+        $this->assertSame([...$expected, 'Content-type: text/html; charset=UTF-8'], preg_replace('/[0-9a-f]{32}/', 'random', $connection->getHeaders()));
+    }
+
+    /**
+     * What php-cgi sends for the same scripts.
+     *
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: string}>
+     */
+    public static function sessionHeadersProvider(): iterable
+    {
+        $received = 'PHPSESSID=received';
+
+        yield 'new ID' => ['session_start();', ['Set-Cookie: PHPSESSID=random; path=/']];
+        yield 'ID of the request' => ['session_start();', [], $received];
+        yield 'ID chosen instead of the one of the request' => ['session_id("chosen"); session_start();', ['Set-Cookie: PHPSESSID=chosen; path=/'], $received];
+        // PHP refuses these characters when it keeps the sessions in its files
+        yield 'ID with special characters' => ['session_id("a;b=c/d~"); session_start();', ['Set-Cookie: PHPSESSID=a%3Bb%3Dc%2Fd%7E; path=/']];
+        yield 'session started again' => ['session_start(); session_write_close(); session_start();', ['Set-Cookie: PHPSESSID=received; path=/'], $received];
+        yield 'regenerated ID' => ['session_start(); session_regenerate_id();', ['Set-Cookie: PHPSESSID=random; path=/'], $received];
+        yield 'regenerated ID in strict mode' => ['session_start(["use_strict_mode" => "1"]); session_regenerate_id(true);', ['Set-Cookie: PHPSESSID=random; path=/'], $received];
+        yield 'handler of the script' => [
+            'session_set_save_handler(new class() extends SessionHandler { public function create_sid(): string { return "own"; } }, true); session_start();',
+            ['Set-Cookie: PHPSESSID=own; path=/'],
+        ];
+    }
+
     public function testASessionThatTheScriptDoesNotUseIsGivenBackAsItIs(): void
     {
         $this->createTestFile('index', '<?php echo "ok";');
@@ -986,7 +1075,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
     #[TestWith(['""'])]
     #[TestWith(['"a:1:{"'])]
     #[TestWith(['serialize("text")'])]
-    public function testRefusesASessionThatIsNotOne(string $data): void
+    public function testASessionThatCanNotBeReadIsEmpty(string $data): void
     {
         $this->createTestFile('index', '<?php foreach (glob(ini_get("upload_tmp_dir") . "/*") as $file) { file_put_contents($file, ' . $data . '); } echo "ok";');
 
@@ -994,20 +1083,48 @@ final class BuiltInServerTest extends AbstractServerTestCase
             'a' => 1,
         ]));
 
-        $this->expectException(TransportException::class);
-        $this->expectExceptionMessage('PHP gave no valid session back.');
-        $connection->getSession();
+        $this->assertSame([200, 'ok', []], [$connection->getStatusCode(), $connection->getContent(), $connection->getSession()]);
     }
 
     public function testRefusesASessionThatCanNotBeSent(): void
     {
         $this->createTestFile('index', '<?php echo "ok";');
 
+        $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage("Serialization of 'Closure' is not allowed");
 
         $this->start($this->createServer(), new Request('GET', '/'), new TransferOptions(session: [
             'a' => static fn (): int => 1,
         ]));
+    }
+
+    /**
+     * Symfony does it: the module of PHP keeps the session in the files of the server then.
+     */
+    public function testTheSessionHandlerOfTheScriptWins(): void
+    {
+        $this->createTestFile('index', '<?php session_set_save_handler(new SessionHandler(), false); session_start(); $_SESSION["n"] = ($_SESSION["n"] ?? 0) + 1; echo $_SESSION["n"], " ", session_id();');
+        $server = $this->createServer();
+        $options = new TransferOptions(session: [
+            'n' => 41,
+        ]);
+
+        $first = $this->send($server, new Request('GET', '/'), $options);
+        [$n, $id] = explode(' ', $first->getContent());
+        $second = $this->send($server, new Request('GET', '/', [['Cookie', 'PHPSESSID=' . $id]]), $options);
+
+        $this->assertSame(['1', '2 ' . $id], [$n, $second->getContent()]);
+        $this->assertSame([
+            'n' => 41,
+        ], $second->getSession());
+    }
+
+    public function testRefusesAnEmptyExecutable(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The PHP executable must not be empty.');
+
+        new BuiltInServer('');
     }
 
     /**
@@ -1089,7 +1206,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->createTestFile('index', '<?php echo ini_get("upload_tmp_dir");');
 
         $directory = $this->runCaller(<<<'PHP'
-            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
             while (! $connection->isClosed()) {
                 $server->select(1.0);
             }
@@ -1108,7 +1225,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $output = $this->runCaller(<<<'PHP'
             try {
-                $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+                $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
             } catch (n5s\HttpCli\Exception\TransportException $e) {
                 echo $e->getMessage();
             }
@@ -1121,10 +1238,36 @@ final class BuiltInServerTest extends AbstractServerTestCase
     public function testFailsWithoutAPhpBinary(): void
     {
         $this->createTestFile('index', '<?php echo "ok";');
-        $server = new BuiltInServer($this->testDocumentRoot, $this->tempDir . '/no-php');
+        $server = new BuiltInServer($this->tempDir . '/no-php');
 
         $this->expectException(TransportException::class);
         $this->send($server, new Request('GET', '/'))->getContent();
+    }
+
+    /**
+     * The variable is the first place where symfony/process looks for PHP.
+     */
+    public function testFindsPhpWhenItIsNeeded(): void
+    {
+        $this->createTestFile('index', '<?php echo PHP_BINARY;');
+        $value = getenv('PHP_BINARY');
+        $server = new BuiltInServer();
+
+        try {
+            putenv('PHP_BINARY=' . $this->tempDir . '/no-php');
+
+            try {
+                $this->start($server, new Request('GET', '/'));
+                $this->fail('There is no PHP');
+            } catch (ConnectException $e) {
+                $this->assertSame('Could not find the PHP binary.', $e->getMessage());
+            }
+
+            putenv('PHP_BINARY=' . PHP_BINARY);
+            $this->assertSame(PHP_BINARY, $this->send($server, new Request('GET', '/'))->getContent());
+        } finally {
+            putenv($value === false ? 'PHP_BINARY' : 'PHP_BINARY=' . $value);
+        }
     }
 
     public function testFailsWhenPhpEndsBeforeItListens(): void
@@ -1221,7 +1364,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $server = $this->createServer();
         $value = str_repeat("a'\"\\\0\n%é", 200_000);
 
-        $connection = $server->start(new Request('GET', '/'), new Script((string) realpath($path), '/index.php'), [
+        $connection = $server->start(new Request('GET', '/'), new Script((string) realpath($path), '/index.php'), $this->testDocumentRoot, [
             'A' => $value,
         ]);
         $this->wait($server, $connection);
@@ -1243,9 +1386,9 @@ final class BuiltInServerTest extends AbstractServerTestCase
         mkdir($documentRoot);
         file_put_contents($documentRoot . '/index.php', '<?php echo getcwd() === __DIR__ && $_SERVER["DOCUMENT_ROOT"] === $_GET["root"] ? "ok" : getcwd();');
         $request = new Request('GET', '/?root=' . rawurlencode($documentRoot));
-        $server = new BuiltInServer($documentRoot, PHP_BINARY);
+        $server = new BuiltInServer(PHP_BINARY);
 
-        $connection = $server->start($request, new Script((string) realpath($documentRoot . '/index.php'), '/index.php'), [
+        $connection = $server->start($request, new Script((string) realpath($documentRoot . '/index.php'), '/index.php'), $documentRoot, [
             'DOCUMENT_ROOT' => $documentRoot,
         ]);
         $this->wait($server, $connection);
@@ -1273,6 +1416,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
             $connection = $server->start(
                 new n5s\HttpCli\Request\Request('POST', '/', [['Content-Type', 'multipart/form-data; boundary=B']], "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\ncontents\r\n--B--\r\n"),
                 $script,
+                dirname($script->realPath),
                 [],
             );
             while (! $connection->isClosed()) {
@@ -1304,7 +1448,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $this->runCaller(
             <<<'PHP'
-            $GLOBALS['connection'] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []));
+            $GLOBALS['connection'] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), [], new n5s\HttpCli\Request\TransferOptions(session: []));
             $GLOBALS['server'] = $server;
             while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $GLOBALS['connection']->isClosed()) {
                 $server->select(0.1);
@@ -1323,7 +1467,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $output = $this->runCaller(<<<'PHP'
             $connections = [];
             foreach (['/', '/?waits'] as $url) {
-                $connections[] = $server->start(new n5s\HttpCli\Request\Request('GET', $url), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []), 1);
+                $connections[] = $server->start(new n5s\HttpCli\Request\Request('GET', $url), $script, dirname($script->realPath), [], new n5s\HttpCli\Request\TransferOptions(session: []), 1);
             }
             while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $connections[0]->isClosed()) {
                 $server->select(0.1);
@@ -1347,7 +1491,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->createTestFile('index', '<?php ' . self::REMEMBER . ' usleep(200000); echo "ok";');
 
         $output = $this->runCaller(<<<'PHP'
-            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
             register_shutdown_function(static function () use ($server, $connection): void {
                 while (! $connection->isClosed()) {
                     $server->select(1.0);
@@ -1380,7 +1524,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
                 }
                 private function send()
                 {
-                    $connection = $this->server->start(new n5s\HttpCli\Request\Request('GET', '/'), $this->script, []);
+                    $connection = $this->server->start(new n5s\HttpCli\Request\Request('GET', '/'), $this->script, dirname($this->script->realPath), []);
                     while (! $connection->isClosed()) {
                         $this->server->select(1.0);
                     }
@@ -1402,7 +1546,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $output = $this->runCaller(<<<'PHP'
             $send = static function () use ($server, $script): string {
-                $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+                $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
                 while (! $connection->isClosed()) {
                     $server->select(1.0);
                 }
@@ -1427,7 +1571,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->createTestFile('index', '<?php session_start(); $_SESSION["a"] = 1; touch(dirname(__DIR__) . "/started"); usleep(300000); echo "ok";');
 
         $output = $this->runCaller(<<<'PHP'
-            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []));
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), [], new n5s\HttpCli\Request\TransferOptions(session: []));
             while (! is_file(dirname($script->realPath, 2) . '/started') && ! $connection->isClosed()) {
                 $server->select(0.1);
             }
@@ -1476,13 +1620,13 @@ final class BuiltInServerTest extends AbstractServerTestCase
                 }
             };
             $directory = dirname($script->realPath, 2);
-            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []));
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), [], new n5s\HttpCli\Request\TransferOptions(session: []));
             while (! is_file($directory . '/started') && ! $connection->isClosed()) {
                 $server->select(0.1);
             }
             $id = pcntl_fork();
             if ($id === 0) {
-                echo $wait($server->start(new n5s\HttpCli\Request\Request('GET', '/?copy'), $script, []));
+                echo $wait($server->start(new n5s\HttpCli\Request\Request('GET', '/?copy'), $script, dirname($script->realPath), []));
                 echo $wait($connection);
                 touch($directory . '/done');
                 exit;
@@ -1504,7 +1648,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->createTestFile('index', self::LOG_TURN);
 
         $output = $this->runCaller(<<<'PHP'
-            $start = static fn (int $n) => $server->start(new n5s\HttpCli\Request\Request('GET', '/?n=' . $n), $script, [], maxHostConnections: 1);
+            $start = static fn (int $n) => $server->start(new n5s\HttpCli\Request\Request('GET', '/?n=' . $n), $script, dirname($script->realPath), [], maxHostConnections: 1);
             $wait = static function ($connection) use ($server): string {
                 try {
                     while (! $connection->isClosed()) {
@@ -1539,13 +1683,13 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $this->runCaller(<<<'PHP'
             // The directory is the one of this process, not of the copy
-            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/?first'), $script, []);
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/?first'), $script, dirname($script->realPath), []);
             while (! $connection->isClosed()) {
                 $server->select(1.0);
             }
             $id = pcntl_fork();
             if ($id === 0) {
-                $GLOBALS['connection'] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+                $GLOBALS['connection'] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
                 while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $GLOBALS['connection']->isClosed()) {
                     $server->select(0.1);
                 }
@@ -1616,7 +1760,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
     private function runCaller(string $code, array $environment = [], array $phpOptions = []): Process
     {
         $process = new Process([PHP_BINARY, '-d', 'display_errors=0', ...$phpOptions, '-r', sprintf(
-            'require %s; $server = new n5s\HttpCli\Server\BuiltInServer($argv[1], PHP_BINARY); $script = new n5s\HttpCli\DocumentRoot\Script(realpath($argv[1] . "/index.php"), "/index.php"); %s',
+            'require %s; $server = new n5s\HttpCli\Server\BuiltInServer(PHP_BINARY); $script = new n5s\HttpCli\DocumentRoot\Script(realpath($argv[1] . "/index.php"), "/index.php"); %s',
             var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
             $code
         ), $this->testDocumentRoot], $this->tempDir, $environment);

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Response\Response;
+use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 
@@ -115,7 +117,6 @@ final class ClientScriptResolutionTest extends AbstractHttpCliTestCase
         $response = $client->request('GET', 'http://localhost/admin/run.php');
 
         $this->assertNotFound($response);
-        $this->assertFalse($response->getProcess()->isStarted());
     }
 
     public function testSymlinkPointingInsideTheDocumentRootIsExecuted(): void
@@ -128,12 +129,15 @@ final class ClientScriptResolutionTest extends AbstractHttpCliTestCase
         $this->assertSame('index', $response->getContent());
     }
 
-    public function testMissingScriptReturns404WithoutStartingAProcess(): void
+    public function testMissingScriptReturns404WithoutStartingPhp(): void
     {
-        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/missing.php');
+        // This server would throw when it looks for PHP
+        $client = new Client($this->testDocumentRoot, server: new BuiltInServer($this->tempDir . '/missing-php'));
 
-        $this->assertNotFound($response);
-        $this->assertFalse($response->getProcess()->isStarted());
+        $this->assertNotFound($client->request('GET', 'http://localhost/missing.php'));
+
+        $this->expectException(ConnectException::class);
+        $client->request('GET', 'http://localhost/index.php');
     }
 
     public function testDirectoryNamedLikeAScriptReturns404(): void
@@ -147,7 +151,7 @@ final class ClientScriptResolutionTest extends AbstractHttpCliTestCase
 
     public function testPathContainingANullByteReturns404(): void
     {
-        $response = (new Client($this->testDocumentRoot))->request('GET', "http://localhost/index\0.php");
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/index%00.php');
 
         $this->assertNotFound($response);
     }
