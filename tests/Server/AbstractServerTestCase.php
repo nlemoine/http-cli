@@ -10,18 +10,45 @@ use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Request\Url;
 use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Server\Connection;
+use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\ServerInterface;
 use n5s\HttpCli\Server\ServerParams;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 
 abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
 {
     /**
+     * @param class-string<BuiltInServer|PhpCgiServer> $class
      * @param list<string> $phpOptions
-     * @param array<string, string|false> $environment
+     * @param array<string, string|false> $env
      */
-    protected function createServer(array $phpOptions = [], array $environment = []): BuiltInServer
+    protected static function createServerOf(string $class, array $phpOptions = [], array $env = []): ServerInterface
     {
-        return new BuiltInServer(PHP_BINARY, $phpOptions, $environment);
+        return new $class(self::getExecutable($class), $phpOptions, $env);
+    }
+
+    /**
+     * @param class-string<ServerInterface> $class
+     */
+    protected static function getExecutable(string $class): string
+    {
+        if ($class === BuiltInServer::class) {
+            return PHP_BINARY;
+        }
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            self::markTestSkipped('PhpCgiServer does not work on Windows');
+        }
+
+        $executable = dirname(PHP_BINARY) . '/' . preg_replace('/^php/', 'php-cgi', basename(PHP_BINARY));
+
+        if (! is_executable($executable)) {
+            $message = $executable . ' is not installed';
+            // It would be skipped there for ever, without anybody to see it
+            getenv('CI') === false ? self::markTestSkipped($message) : self::fail($message);
+        }
+
+        return $executable;
     }
 
     protected function getDocumentRoot(): string
@@ -29,7 +56,7 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         return $this->testDocumentRoot;
     }
 
-    protected function start(BuiltInServer $server, Request $request, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
+    protected function start(ServerInterface $server, Request $request, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
         $resolver = new ScriptResolver($this->getDocumentRoot(), 'index.php');
         $script = $resolver->resolvePath(Url::parse($request->url)->path) ?? $resolver->resolveFile();
@@ -37,7 +64,7 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         return $server->start($request, $script, $this->getDocumentRoot(), ServerParams::fromRequest($request, $script, $this->getDocumentRoot()), $options, $maxHostConnections);
     }
 
-    protected function wait(BuiltInServer $server, Connection ...$connections): void
+    protected function wait(ServerInterface $server, Connection ...$connections): void
     {
         foreach ($connections as $connection) {
             while (! $connection->isClosed()) {
@@ -46,7 +73,7 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         }
     }
 
-    protected function send(BuiltInServer $server, Request $request, TransferOptions $options = new TransferOptions()): Connection
+    protected function send(ServerInterface $server, Request $request, TransferOptions $options = new TransferOptions()): Connection
     {
         $connection = $this->start($server, $request, $options);
         $this->wait($server, $connection);

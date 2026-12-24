@@ -17,6 +17,7 @@
         </include>
         <exclude>
             <file>src/Runtime/ArraySessionHandler.php</file>
+            <file>src/Runtime/prepend.php</file>
             <file>src/Runtime/router.php</file>
         </exclude>
     </source>

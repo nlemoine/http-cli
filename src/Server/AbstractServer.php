@@ -260,7 +260,8 @@ abstract class AbstractServer implements ServerInterface
      */
     protected function getRequestDirectory(): TemporaryDirectory
     {
-        return new TemporaryDirectory($this->getDirectory()->getPath(bin2hex(random_bytes(8))));
+        // A short name: the path of a Unix socket is limited
+        return new TemporaryDirectory($this->getDirectory()->getPath(bin2hex(random_bytes(4))));
     }
 
     /**
@@ -443,7 +444,8 @@ abstract class AbstractServer implements ServerInterface
             return;
         }
 
-        if (! $isSent) {
+        // What was just read can say it too
+        if (! $isSent && ! $this->isResponseSent($connection, $process)) {
             $connection->checkTimeout();
         }
     }

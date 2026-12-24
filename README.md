@@ -54,7 +54,7 @@ When you make a request, the library:
 3. Sends the request to it: PHP fills the superglobals, parses the forms and the uploads, and runs your script as it does behind a web server
 4. Reads the response, stops PHP and gives you a `Response` object
 
-Another program of the machine that connects to this port gets a `403`.
+Another program of the machine that connects to this port gets a `403`. `php-cgi` can replace the built-in server, without any port: see [Choosing the Server](#choosing-the-server).
 
 ## Framework Adapters
 
@@ -258,6 +258,46 @@ $client = new Client(
 );
 ```
 
+### Choosing the Server
+
+`BuiltInServer` is the default one. It works everywhere, with the PHP you already have. `PhpCgiServer` runs each script with `php-cgi`, over FastCGI, as Apache and nginx do with PHP-FPM:
+
+```php
+use n5s\HttpCli\Client;
+use n5s\HttpCli\Server\PhpCgiServer;
+
+$client = new Client('/path/to/your/app', server: new PhpCgiServer());
+```
+
+It has the same three parameters. The library never takes it by itself.
+
+What it brings:
+
+- The script gets and sends almost the same thing as behind a web server: `Status:` headers work, and there is no router in the stack traces.
+- PHP reads the `.user.ini` files.
+- PHP doesn't keep the body of the request in memory. For an upload of 100 MB, it takes about 100 MB less.
+- There is no port. The client and PHP talk through a Unix socket, in a directory that only your user can open.
+- PHP ends with your process, even when a `kill -9` ends it. Only temporary files are left then. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends.
+- PHP waits for a client that is busy, it never gives up a large response.
+
+It is not faster: each request starts a new process with both servers, and `php-cgi` takes some milliseconds more.
+
+`php-cgi` must be installed. Without a `phpExecutable`, the client looks for it next to the PHP that runs, then in the directory where PHP was installed, but not in the `PATH`, which can have another version. On Debian and Ubuntu, it is in a package such as `php8.3-cgi`. The official Docker images of PHP have it in the `cli` variant only, and Homebrew always installs it. When it is missing, the first request throws a `ConnectException`. It doesn't work on Windows, where the constructor throws a `LogicException`.
+
+What differs from the built-in server, and from the [differences](#behavioral-differences) below:
+
+- **SAPI**: `PHP_SAPI` is `cgi-fcgi`.
+- **Settings**: PHP reads `php-cgi-fcgi.ini` if there is one, or `php.ini`. On Debian and Ubuntu, it is the one of `/etc/php/8.3/cgi`, which can have other settings than the one of the command line. `phpOptions` can't change `cgi.fix_pathinfo`, `doc_root` and `user_dir`, which choose the script that runs.
+- **Environment**: `$_SERVER` also has the environment variables of PHP, and `getenv()` also has the values of the request. The variables of your process that describe a request, such as `HTTPS`, `HTTP_*` or `REMOTE_USER`, are not given to PHP. `env` can add them, except `QUERY_STRING`, `REQUEST_METHOD`, `GATEWAY_INTERFACE`, `SERVER_NAME` and `SERVER_SOFTWARE`: the constructor throws an `InvalidArgumentException`.
+- **Server parameters**: `serverParams` can't have another `SCRIPT_FILENAME`, nor `REDIRECT_URL`, `PHP_VALUE` and `PHP_ADMIN_VALUE`, which change what PHP does. PHP makes `PHP_SELF` itself, `serverParams` can't change it.
+- **Request headers**: `getallheaders()` builds the names again (`Content-Md5`). A header whose name has something else than letters, digits and `-`, and the `Proxy` one, don't reach the script. Each header must be smaller than 64 KB, the URL and each of the `serverParams` too.
+- **Reason phrase**: `header('HTTP/1.1 200 Fine')` doesn't change the one of a `200`, `header('Status: 200 Fine')` does.
+- **Large bodies**: With PHP 8.6 too, the script runs when the body is above `post_max_size`, with an empty `$_POST`.
+- **Sessions**: With `Client::request()`, the library sets `auto_prepend_file` to give its session to the script. It replaces the one of your `php.ini`, and its file is the first one of `get_included_files()`. If a `.user.ini` or your `phpOptions` set it to something else, the request throws a `TransportException`. The [adapters](#framework-adapters) don't use it.
+- **Error output**: What `error_log()` writes comes with the response. When a timeout or a crash stops the script before its output has left, it is lost, but not what the script writes to `php://stderr`.
+- **Temporary directory**: The path of a socket is short, about 100 bytes. When the real path of the temporary directory has more than about 60 bytes, the request throws a `ConnectException`.
+- **Streaming**: PHP keeps up to 8 KB of output until `flush()` or the end of the script, even with `output_buffering=0`. With PHP 8.3, a `flush()` before any output doesn't send the headers.
+
 ### Requests at the Same Time
 
 With Guzzle, Symfony HttpClient and WordPress Requests, a client runs 6 PHP processes at once by default. The other requests wait for their turn, in the order they were started. The wait doesn't count in the timeouts, so you can start as many requests as you want.
@@ -268,7 +308,7 @@ No option limits the wait itself. A synchronous request waits for all the ones y
 
 ### PHP Settings
 
-The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` and `display_errors=0`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
+For `php-cgi`, see also [Choosing the Server](#choosing-the-server). The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` and `display_errors=0`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
 
 Leave `display_errors` off, as in production: PHP answers a fatal error with a `500` only when it doesn't display it. The message is in `getErrorOutput()`, unless your `error_log` setting sends it elsewhere.
 
@@ -291,7 +331,7 @@ $client = new Client(
 
 ### Sharing a Server
 
-Several clients can use the same `BuiltInServer`, for example to give each document root its own `Client`. PHP then keeps the sessions of all of them in the same place. A clone of a `Client` uses the same server too, a clone of a `BuiltInServer` is another one with the same parameters. None of them can be serialized.
+Several clients can use the same server, for example to give each document root its own `Client`. PHP then keeps the sessions of all of them in the same place. A clone of a `Client` uses the same server too, a clone of a server is another one with the same parameters. None of them can be serialized.
 
 ### Static Files
 

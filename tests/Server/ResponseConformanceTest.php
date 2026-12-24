@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Server;
 
 use n5s\HttpCli\Request\Request;
+use n5s\HttpCli\Server\BuiltInServer;
+use n5s\HttpCli\Server\PhpCgiServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -23,7 +25,7 @@ final class ResponseConformanceTest extends AbstractServerTestCase
     /**
      * What is received instead of the recorded values, and why, as in RequestConformanceTest.
      */
-    private const array ACCEPTED_DIFFERENCES = [
+    private const array BUILT_IN_SERVER_DIFFERENCES = [
         'cgi-status-header' => [[
             'reason' => 'Status is a header of CGI, which Apache turns into the status of the response. PHP sends the others as they are.',
             'values' => [
@@ -44,7 +46,7 @@ final class ResponseConformanceTest extends AbstractServerTestCase
             ],
         ]],
         'functions' => [[
-            'reason' => 'fastcgi_finish_request() only exists with FastCGI. A script has to check it before any use.',
+            'reason' => 'fastcgi_finish_request() only exists with PHP-FPM. A script has to check it before any use.',
             'values' => [
                 'body' => '{"getallheaders":true,"apache_request_headers":true,"fastcgi_finish_request":false,"STDIN":false,"STDOUT":false,"header_is_internal":true,"setcookie_exists":true,"http_response_code":200,"headers_sent":false}',
             ],
@@ -86,31 +88,65 @@ final class ResponseConformanceTest extends AbstractServerTestCase
         ],
     ];
 
+    /**
+     * The same for php-cgi.
+     */
+    private const array PHP_CGI_DIFFERENCES = [
+        'early-flush-then-status' => [[
+            'reason' => 'flush() does not send the headers with php-cgi before PHP 8.4.',
+            'before' => 80400,
+            'values' => [
+                'status' => 500,
+                'body' => 'a500',
+            ],
+        ]],
+        'headers-sent-after-flush' => [[
+            'reason' => 'The same as early-flush-then-status.',
+            'before' => 80400,
+            'values' => [
+                'body' => "outbool(false)\n",
+            ],
+        ]],
+        'functions' => self::BUILT_IN_SERVER_DIFFERENCES['functions'],
+        'multiple-headers' => self::BUILT_IN_SERVER_DIFFERENCES['multiple-headers'],
+        'no-content' => self::BUILT_IN_SERVER_DIFFERENCES['no-content'],
+        'status-line-then-code' => self::BUILT_IN_SERVER_DIFFERENCES['status-line-then-code'],
+    ];
+
+    private const array ACCEPTED_DIFFERENCES = [
+        BuiltInServer::class => self::BUILT_IN_SERVER_DIFFERENCES,
+        PhpCgiServer::class => self::PHP_CGI_DIFFERENCES,
+    ];
+
+    /**
+     * @param class-string<BuiltInServer|PhpCgiServer> $server
+     */
     #[DataProvider('provideNames')]
-    public function testTheResponseIsTheOneOfAWebServer(string $name): void
+    public function testTheResponseIsTheOneOfAWebServer(string $server, string $name): void
     {
         $connection = $this->send(
-            $this->createServer(RequestConformanceTest::PHP_OPTIONS),
+            self::createServerOf($server, RequestConformanceTest::PHP_OPTIONS),
             self::createRequest($name),
         );
         $response = self::normalize($connection->getStatusCode(), $connection->getHeaders(), $connection->getContent(), $this->getDocumentRoot());
 
-        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES, $name), $response);
+        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES[$server], $name), $response);
     }
 
     public function testEveryScriptHasARecordedResult(): void
     {
         $this->assertSame(self::getScripts(), array_keys(self::getRecordedResults()));
-        $this->assertSame([], array_diff(array_keys(self::ACCEPTED_DIFFERENCES), self::getScripts()));
+        $this->assertSame([], array_diff(array_keys(self::BUILT_IN_SERVER_DIFFERENCES + self::PHP_CGI_DIFFERENCES), self::getScripts()));
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{class-string<BuiltInServer|PhpCgiServer>, string}>
      */
     public static function provideNames(): iterable
     {
         foreach (self::getScripts() as $name) {
-            yield $name => [$name];
+            yield $name . ' with php -S' => [BuiltInServer::class, $name];
+            yield $name . ' with php-cgi' => [PhpCgiServer::class, $name];
         }
     }
 

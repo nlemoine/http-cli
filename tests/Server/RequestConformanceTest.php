@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Server;
 
+use InvalidArgumentException;
 use n5s\HttpCli\Request\Request;
+use n5s\HttpCli\Server\BuiltInServer;
+use n5s\HttpCli\Server\PhpCgiServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -42,7 +45,7 @@ final class RequestConformanceTest extends AbstractServerTestCase
      * What the script sees instead of the recorded values, null for nothing, and why. All the other values must be the
      * same. An asterisk is for every request, `before` and `since` limit a difference to some versions of PHP.
      */
-    private const array ACCEPTED_DIFFERENCES = [
+    private const array BUILT_IN_SERVER_DIFFERENCES = [
         '*' => [[
             'reason' => 'It is the version of CGI. php -S does not use CGI, so it does not set it.',
             'values' => [
@@ -197,27 +200,69 @@ final class RequestConformanceTest extends AbstractServerTestCase
         'since' => 80600,
         'values' => [
             'status' => 413,
-            'warnings' => null,
-            'get' => null,
-            'post' => null,
-            'cookie' => null,
-            'files' => null,
-            'request' => null,
-            'server' => null,
-            'input' => null,
-            'second_input' => null,
-            'headers' => null,
-            'filter_input' => null,
-        ],
+        ] + self::NOTHING,
     ];
 
-    #[DataProvider('provideNames')]
-    public function testTheScriptSeesTheRequestAsBehindAWebServer(string $name): void
-    {
-        $connection = $this->send($this->createServer(self::PHP_OPTIONS), self::getRequests()[$name]());
-        $seen = self::normalize($connection->getStatusCode(), $connection->getContent());
+    private const array NOTHING = [
+        'status' => null,
+        'warnings' => null,
+        'get' => null,
+        'post' => null,
+        'cookie' => null,
+        'files' => null,
+        'request' => null,
+        'server' => null,
+        'input' => null,
+        'second_input' => null,
+        'headers' => null,
+        'filter_input' => null,
+    ];
 
-        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES, $name), $seen);
+    /**
+     * The same for php-cgi.
+     */
+    private const array PHP_CGI_DIFFERENCES = [
+        'path-info' => self::BUILT_IN_SERVER_DIFFERENCES['path-info'],
+        'path-info-of-the-front-controller' => self::BUILT_IN_SERVER_DIFFERENCES['path-info-of-the-front-controller'],
+        'header-other-host' => self::BUILT_IN_SERVER_DIFFERENCES['header-other-host'],
+        'header-other-host-and-port' => self::BUILT_IN_SERVER_DIFFERENCES['header-other-host-and-port'],
+        'multipart-over-max-file-uploads' => self::BUILT_IN_SERVER_DIFFERENCES['multipart-over-max-file-uploads'],
+        'multipart-without-boundary' => self::BUILT_IN_SERVER_DIFFERENCES['multipart-without-boundary'],
+        'header-sixty-four-kilobytes' => [[
+            'reason' => 'Too large for the FastCGI module of Apache, which leaves it out. The client refuses it: php-cgi reads a variable in one record only.',
+            'values' => [
+                'exception' => '"HTTP_X_HUGE" is too long for FastCGI: 65535 bytes with its name at most.',
+            ] + self::NOTHING,
+        ]],
+        'method-trace' => [...self::BUILT_IN_SERVER_DIFFERENCES['method-trace'], [
+            'reason' => 'The same as every other script behind a web server.',
+            'values' => [
+                'server/GATEWAY_INTERFACE' => 'CGI/1.1',
+            ],
+        ]],
+    ];
+
+    private const array ACCEPTED_DIFFERENCES = [
+        BuiltInServer::class => self::BUILT_IN_SERVER_DIFFERENCES,
+        PhpCgiServer::class => self::PHP_CGI_DIFFERENCES,
+    ];
+
+    /**
+     * @param class-string<BuiltInServer|PhpCgiServer> $server
+     */
+    #[DataProvider('provideNames')]
+    public function testTheScriptSeesTheRequestAsBehindAWebServer(string $server, string $name): void
+    {
+        try {
+            $connection = $this->send(self::createServerOf($server, self::PHP_OPTIONS), self::getRequests()[$name]());
+            $seen = self::normalize($connection->getStatusCode(), $connection->getContent());
+        } catch (InvalidArgumentException $e) {
+            $seen = [
+                'exception' => $e->getMessage(),
+            ];
+        }
+
+        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES[$server], $name), $seen);
     }
 
     public function testEveryRequestHasARecordedResult(): void
@@ -225,16 +270,17 @@ final class RequestConformanceTest extends AbstractServerTestCase
         $names = array_keys(self::getRequests());
 
         $this->assertSame($names, array_keys(self::getRecordedResults()));
-        $this->assertSame(['*'], array_values(array_diff(array_keys(self::ACCEPTED_DIFFERENCES), $names)));
+        $this->assertSame([], array_diff(array_keys(self::BUILT_IN_SERVER_DIFFERENCES + self::PHP_CGI_DIFFERENCES), ['*', ...$names]));
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{class-string<BuiltInServer|PhpCgiServer>, string}>
      */
     public static function provideNames(): iterable
     {
         foreach (array_keys(self::getRequests()) as $name) {
-            yield $name => [$name];
+            yield $name . ' with php -S' => [BuiltInServer::class, $name];
+            yield $name . ' with php-cgi' => [PhpCgiServer::class, $name];
         }
     }
 
