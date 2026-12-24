@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.3.0](https://github.com/nlemoine/http-cli/compare/1.2.0...1.3.0) (2026-12-24)
+
+
+### Features
+
+* serve static files ([bc2cd33](https://github.com/nlemoine/http-cli/commit/bc2cd333757ab1078feb7e53868c1ad3235940f5))
+
+
+### Bug Fixes
+
+* accept a header name made of digits ([c087048](https://github.com/nlemoine/http-cli/commit/c087048d5ae6310f5f7c5f94407adddf30dc9129))
+* accept a response header name made of digits with Guzzle ([9fe3e34](https://github.com/nlemoine/http-cli/commit/9fe3e342221d0ad68808b7ce6d9bd93f1a3800da))
+* accept the files whose path has a short name on Windows ([2e04f49](https://github.com/nlemoine/http-cli/commit/2e04f495d00fb678218b0e8afda8229d0cdb09bb))
+* add toStream() to the responses of the Symfony client ([6a8fa06](https://github.com/nlemoine/http-cli/commit/6a8fa06491be2fc9c56ae22ac619b2b49b32df3f))
+* don't give the Proxy header to the script as HTTP_PROXY ([6340074](https://github.com/nlemoine/http-cli/commit/6340074cb074cd0c18d0f8a9d3a571a6696ad3b0))
+* don't give the request of the caller to the script ([15a33be](https://github.com/nlemoine/http-cli/commit/15a33beef5fa1220de90166e04c091d93a255ce9))
+* fill $_COOKIE from the Cookie header ([d2ca5d3](https://github.com/nlemoine/http-cli/commit/d2ca5d3f66a00ab00dc91041b0df49ebf074af9a))
+* fill $_POST from a form given as a body ([6677f3b](https://github.com/nlemoine/http-cli/commit/6677f3bb3781ee643399d4f9eb4da5e6d671c3de))
+* give the credentials of the request to the script ([030df98](https://github.com/nlemoine/http-cli/commit/030df98e16eb46d5036b9bb8ad40bdbe2bfe0b0a))
+* give the target of a redirect in the Symfony client ([77586ca](https://github.com/nlemoine/http-cli/commit/77586ca4e7b45b6df7118523526880d25cfde458))
+* ignore an unknown Symfony option given as null ([341501e](https://github.com/nlemoine/http-cli/commit/341501ec4be118851f27e5ebca15ebd18319fa89))
+* remove a deprecation of the Guzzle adapter on PHP 8.5 ([fbc984b](https://github.com/nlemoine/http-cli/commit/fbc984bc83c6fba946ddff1d389d4bea029cff9f))
+* resolve paths without PHP's realpath cache ([1b8a6d9](https://github.com/nlemoine/http-cli/commit/1b8a6d921add0cb3fcc5c7395c543c3b299c1709))
+* return a 500 when the script ends with a fatal error ([39b0139](https://github.com/nlemoine/http-cli/commit/39b01399eea5f33cf079f7e2202bcc17a4140eee))
+* return user_data from the Symfony response ([d07d3f8](https://github.com/nlemoine/http-cli/commit/d07d3f879259f4dd4acd3bb82c51ec1b5b79bf26))
+* run a script in its own directory ([85597c5](https://github.com/nlemoine/http-cli/commit/85597c5b27946f9fd650b1a122d58369a2e217f6))
+* run the index.php of a directory ([a1be95c](https://github.com/nlemoine/http-cli/commit/a1be95ca3c868ddfde1b99400eec9325ce2a6d00))
+* send the cookies of setcookie() and setrawcookie() ([bdc0278](https://github.com/nlemoine/http-cli/commit/bdc02780ab9ca09e4cea6093f6caa9309617faf0))
+* send the default Content-Type of PHP ([9330289](https://github.com/nlemoine/http-cli/commit/9330289b6af1d1cce2fdbd4e2ce1670f78f218c5))
+* send the session cookie and the cache headers as PHP does ([59e46ec](https://github.com/nlemoine/http-cli/commit/59e46ecc45751672b57c34621ea2589e4d48a6e3))
+* stream every response whatever the keys in the Symfony client ([cccbb1d](https://github.com/nlemoine/http-cli/commit/cccbb1dfe81a41849f47f8bcc12d9cb411556022))
+* stream the responses of the Symfony client in several chunks ([8f93b80](https://github.com/nlemoine/http-cli/commit/8f93b801877da0381cd4b23cc86b8626889ee1eb))
+* take the shutdown functions and destructors into account ([4fc4b5a](https://github.com/nlemoine/http-cli/commit/4fc4b5aa240a4e95cc7d3d8db21ed40c1935a02f))
+
 ## [1.2.0](https://github.com/nlemoine/http-cli/compare/1.1.2...1.2.0) (2026-11-26)
 
 
