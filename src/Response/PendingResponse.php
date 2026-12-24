@@ -48,7 +48,7 @@ final class PendingResponse
     {
         try {
             if ($options->onHeaders !== null) {
-                ($options->onHeaders)($response->getStatusCode(), $response->getHeaders());
+                ($options->onHeaders)($response->getStatusCode(), $response->getHeaders(), $response->getReasonPhrase());
             }
 
             if ($options->onBody === null || $response->getContent() === '') {

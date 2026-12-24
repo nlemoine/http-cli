@@ -246,8 +246,8 @@ final class ConnectionTest extends TestCase
     {
         $calls = [];
         $options = new TransferOptions(
-            onHeaders: static function (int $statusCode, array $headers) use (&$calls): void {
-                $calls[] = [$statusCode, $headers];
+            onHeaders: static function (int $statusCode, array $headers, string $reasonPhrase) use (&$calls): void {
+                $calls[] = [$statusCode, $headers, $reasonPhrase];
             },
             onBody: static function (string $data) use (&$calls): void {
                 $calls[] = $data;
@@ -255,16 +255,16 @@ final class ConnectionTest extends TestCase
         );
         $connection = new Connection(new Request('GET', '/'), 'secret', $options);
 
-        $connection->receive("HTTP/1.1 200 OK\r\n");
+        $connection->receive("HTTP/1.1 200 All good\r\n");
         $this->assertSame([], $calls);
         $connection->receive("X-A: 1\r\n\r\n");
-        $this->assertSame([[200, ['X-A: 1']]], $calls);
+        $this->assertSame([[200, ['X-A: 1'], 'All good']], $calls);
         $connection->receive('abc');
         $connection->receive('');
         $connection->receive('def');
         $connection->close();
 
-        $this->assertSame([[200, ['X-A: 1']], 'abc', 'def'], $calls);
+        $this->assertSame([[200, ['X-A: 1'], 'All good'], 'abc', 'def'], $calls);
         $this->assertSame('', $connection->getContent());
     }
 

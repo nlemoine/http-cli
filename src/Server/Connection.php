@@ -223,7 +223,7 @@ final class Connection
 
         try {
             if (! $hadHeaders && $statusCode !== null && $this->options->onHeaders !== null) {
-                ($this->options->onHeaders)($statusCode, $this->response->getHeaders());
+                ($this->options->onHeaders)($statusCode, $this->response->getHeaders(), $this->response->getReasonPhrase());
             }
 
             // The first callback may have given up the request
