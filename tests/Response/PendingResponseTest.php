@@ -238,8 +238,8 @@ final class PendingResponseTest extends TestCase
                 'a' => 1,
             ], 'error', 'Not Found'),
             new TransferOptions(
-                onHeaders: static function (int $statusCode, array $headers) use (&$calls): void {
-                    $calls[] = [$statusCode, $headers];
+                onHeaders: static function (int $statusCode, array $headers, string $reasonPhrase) use (&$calls): void {
+                    $calls[] = [$statusCode, $headers, $reasonPhrase];
                 },
                 onBody: static function (string $part) use (&$calls): void {
                     $calls[] = $part;
@@ -247,7 +247,7 @@ final class PendingResponseTest extends TestCase
             )
         )->getResponse();
 
-        $this->assertSame([[404, ['X-A: 1']], 'body'], $calls);
+        $this->assertSame([[404, ['X-A: 1'], 'Not Found'], 'body'], $calls);
         $this->assertEquals(new Response(404, ['X-A: 1'], '', [
             'a' => 1,
         ], 'error', 'Not Found'), $response);

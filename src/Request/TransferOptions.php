@@ -20,7 +20,8 @@ final readonly class TransferOptions
      * @param float|null $idleTimeout Seconds without anything sent or received, once PHP is started. Null for no limit.
      * @param array<string, mixed>|null $session What the session of the script holds when it starts it. Null leaves the
      *                                           session to PHP, which keeps it for the next requests in its own files.
-     * @param Closure(int, list<string>): void|null $onHeaders Gets the status and the header lines when they arrive
+     * @param Closure(int, list<string>, string): void|null $onHeaders Gets the status, the header lines and the reason
+     *                                                               phrase when they arrive
      * @param Closure(string): void|null $onBody Gets each part of the body when it arrives. The response has no content then.
      *                                           PHP gives up a large response, and the request fails, when a callback takes
      *                                           more than ten seconds.
