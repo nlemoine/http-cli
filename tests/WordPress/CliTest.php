@@ -271,6 +271,67 @@ class CliTest extends AbstractHttpCliTestCase
         $this->assertSame('chosen', (string) $response->cookies['app']);
     }
 
+    public function testCookiesGoBackToTheScript(): void
+    {
+        $this->createTestFile('set', '<?php setcookie("user", "john|doe %41+", 0, "/"); setcookie("gone", "", 1, "/");');
+        $this->createTestFile('get', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"] ?? null]);');
+        $options = [
+            'transport' => $this->createTransport('get.php'),
+        ];
+
+        $cookies = Requests::get('http://localhost/set.php', [], $options)->cookies;
+        $response = Requests::get('http://localhost/get.php', [], $options + [
+            'cookies' => $cookies,
+        ]);
+
+        $this->assertSame([
+            [
+                'user' => 'john|doe %41+',
+            ],
+            'user=john%7Cdoe%20%2541%2B',
+        ], json_decode($response->body, true));
+    }
+
+    public function testCookiesArrayWithRequests(): void
+    {
+        $this->createTestFile('get', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"] ?? null]);');
+
+        $response = Requests::get('http://localhost/get.php', [], [
+            'transport' => $this->createTransport('get.php'),
+            'cookies' => [
+                'a' => 'x%20y',
+                'b' => '2',
+            ],
+        ]);
+
+        $this->assertSame([
+            [
+                'a' => 'x y',
+                'b' => '2',
+            ],
+            'a=x%20y; b=2',
+        ], json_decode($response->body, true));
+    }
+
+    public function testCookiesJarWithoutRequestsIsDecodedOnce(): void
+    {
+        $this->createTestFile('get', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"] ?? null]);');
+
+        $options = $this->getDefaultOptions();
+        $options['cookies'] = new CookieJar([
+            'a' => new Cookie('a', 'x%2541'),
+        ]);
+
+        $response = $this->createTransport('get.php')->request('http://localhost/get.php', [], [], $options);
+
+        $this->assertSame([
+            [
+                'a' => 'x%41',
+            ],
+            'a=x%2541',
+        ], json_decode(explode("\r\n\r\n", $response, 2)[1], true));
+    }
+
     public function testCookiesJar(): void
     {
         $this->createTestFile('cookies', '<?php echo json_encode($_COOKIE);');

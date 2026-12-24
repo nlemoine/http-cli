@@ -9,6 +9,7 @@ use n5s\HttpCli\RequestOptions;
 use n5s\HttpCli\Response;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use WpOrg\Requests\Capability;
+use WpOrg\Requests\Cookie\Jar;
 use WpOrg\Requests\Exception;
 use WpOrg\Requests\Exception\InvalidArgument;
 use WpOrg\Requests\HookManager;
@@ -256,6 +257,11 @@ class Cli implements Transport
      */
     private function buildRequestOptions(array $headers, string|array $data, array $options): RequestOptions
     {
+        if (isset($headers['Cookie']) && ($options['cookies'] ?? null) instanceof Jar) {
+            // Requests already asked the jar for the cookies of this URL
+            unset($options['cookies']);
+        }
+
         // First transform WordPress options to RequestOptions
         $baseOptions = $this->adapter->transform($options);
 

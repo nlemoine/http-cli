@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests\Guzzle;
 
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Cookie\SetCookie;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\HandlerStack;
@@ -266,5 +267,51 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
         $response = $this->client->post('/form.php', $options);
 
         $this->assertSame($expected, json_decode((string) $response->getBody(), true));
+    }
+
+    public function testCookiesGoBackToTheScript(): void
+    {
+        $this->createTestFile('set', '<?php setcookie("user", "john|doe %41+", 0, "/"); setcookie("other", "path", 0, "/other/");');
+        $this->createTestFile('get', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"] ?? null]);');
+        $jar = new CookieJar();
+        $jar->setCookie(new SetCookie([
+            'Name' => 'site',
+            'Value' => 'other',
+            'Domain' => 'other.example',
+        ]));
+        $options = [
+            RequestOptions::COOKIES => $jar,
+        ];
+
+        // No cookie of the jar is for this request
+        $this->assertSame('[[],null]', (string) $this->client->get('http://localhost/get.php', $options)->getBody());
+
+        $this->client->get('http://localhost/set.php', $options);
+        $response = $this->client->get('http://localhost/get.php', $options);
+
+        $this->assertSame([
+            [
+                'user' => 'john|doe %41+',
+            ],
+            'user=john%7Cdoe%20%2541%2B',
+        ], json_decode((string) $response->getBody(), true));
+    }
+
+    public function testCookieHeader(): void
+    {
+        $this->createTestFile('get', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"] ?? null]);');
+
+        $response = $this->client->get('http://localhost/get.php', [
+            RequestOptions::HEADERS => [
+                'cookie' => 'a=%2541; a=2',
+            ],
+        ]);
+
+        $this->assertSame([
+            [
+                'a' => '%41',
+            ],
+            'a=%2541; a=2',
+        ], json_decode((string) $response->getBody(), true));
     }
 }
