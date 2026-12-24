@@ -190,4 +190,25 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
 
         $this->assertSame(['theme', 'app'], array_column($jar->toArray(), 'Name'));
     }
+
+    public function testRequestTriggersNoError(): void
+    {
+        $errors = [];
+        set_error_handler(static function (int $severity, string $message) use (&$errors): bool {
+            $errors[] = $message;
+
+            return true;
+        });
+
+        try {
+            $response = $this->client->get('/hello', [
+                RequestOptions::TIMEOUT => 10,
+            ]);
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame('path /hello', (string) $response->getBody());
+        $this->assertSame([], $errors);
+    }
 }
