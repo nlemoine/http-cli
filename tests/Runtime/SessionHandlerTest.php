@@ -177,7 +177,7 @@ final class SessionHandlerTest extends AbstractHttpCliTestCase
 
     public function testNameThatCannotBeInACookie(): void
     {
-        // PHP 8.2 accepts it, then starts the session without a cookie. Newer versions keep the previous name.
+        // PHP refuses it and keeps the previous name
         [$headers] = $this->requestSession('ob_start(); session_name("my app"); session_start(); ob_end_clean();');
 
         $this->assertSame([], preg_grep('/^Set-Cookie: my app/', $headers));

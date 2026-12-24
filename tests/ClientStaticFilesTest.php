@@ -16,7 +16,7 @@ use RuntimeException;
  */
 final class ClientStaticFilesTest extends AbstractHttpCliTestCase
 {
-    private const CSS = "body { color: red; }\n";
+    private const string CSS = "body { color: red; }\n";
 
     protected function setUp(): void
     {

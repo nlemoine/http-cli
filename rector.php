@@ -10,7 +10,7 @@ return RectorConfig::configure()
         __DIR__ . '/tests',
     ])
     ->withPhpSets(
-        php82: true,
+        php83: true,
     )
     ->withTypeCoverageLevel(0)
     ->withDeadCodeLevel(0)

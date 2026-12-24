@@ -23,7 +23,7 @@ final class HeaderHandler implements Stringable
     /**
      * @var array<int, string>
      */
-    private const HTTP_STATUS_CODES = [
+    private const array HTTP_STATUS_CODES = [
         100 => 'Continue',
         101 => 'Switching Protocols',
         102 => 'Processing',

@@ -1,5 +1,9 @@
 # Upgrade from 1.x to 2.0
 
+## PHP version
+
+PHP 8.3 or newer is required.
+
 ## Classes are grouped by role
 
 `n5s\HttpCli\Client` doesn't move. Update the imports of the classes that did.
