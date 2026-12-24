@@ -39,7 +39,15 @@ final class Client
         private ?string $phpExecutable = null,
         private readonly ?StaticFiles $staticFiles = null,
     ) {
-        $this->documentRoot = rtrim($documentRoot, '/\\');
+        $documentRoot = rtrim($documentRoot, '/\\');
+
+        if ($documentRoot !== '' && preg_match('#^(?:[/\\\\]|[A-Za-z]:)#', $documentRoot) !== 1) {
+            // Relative to the directory of the caller, while the script runs in its own one. A directory that doesn't
+            // exist is reported by the request.
+            $documentRoot = realpath($documentRoot) ?: $documentRoot;
+        }
+
+        $this->documentRoot = $documentRoot;
     }
 
     /**
@@ -224,6 +232,8 @@ final class Client
             $process->setInput(serialize([
                 'globals' => $globals,
                 'metadataFile' => $metadataFile,
+                // Not the "cwd" of the process: a relative path to the PHP binary starts from there
+                'workingDirectory' => realpath(dirname($scriptFilename)),
             ]));
         } catch (Exception $e) {
             throw new RuntimeException('Failed to serialize globals data: ' . $e->getMessage(), 0, $e);

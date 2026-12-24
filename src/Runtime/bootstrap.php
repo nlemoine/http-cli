@@ -24,6 +24,11 @@ use n5s\HttpCli\Runtime\UploadedFiles;
         throw new Exception('No metadata file received via STDIN');
     }
 
+    // PHP does it under every web SAPI, not in CLI
+    if (is_string($payload['workingDirectory'] ?? null)) {
+        chdir($payload['workingDirectory']);
+    }
+
     // Set up php://input stream wrapper before setting globals
     // This replaces the deprecated HTTP_RAW_POST_DATA global variable
     require_once __DIR__ . '/InputStream.php';
