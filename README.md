@@ -116,12 +116,14 @@ use n5s\HttpCli\Bridge\Symfony\CliClient;
 use n5s\HttpCli\Client;
 
 $cliClient = new Client('/path/to/your/app');
-$client = new CliClient($cliClient);
+$client = new CliClient($cliClient, ['base_uri' => 'http://localhost']);
 
 // Use Symfony HttpClient as normal
 $response = $client->request('GET', '/api/users');
 $data = $response->toArray();
 ```
+
+The client behaves as the ones of Symfony: `request()` doesn't wait for the script, several requests run at the same time, and the errors come when the response is read. The body comes in one chunk, once the script is over. PHP reads the request itself, with its built-in server: a form or a `multipart/form-data` body fills `$_POST` and `$_FILES`.
 
 ### WordPress Requests
 
@@ -324,25 +326,25 @@ Any other option is ignored too.
 
 | Option | Supported |
 |--------|-----------|
-| `timeout` | ✅ |
-| `headers` | ✅ |
+| `base_uri` | ✅ |
 | `query` | ✅ |
-| `body` | ✅ |
-| `json` | ✅ |
+| `headers` | ✅ |
 | `auth_basic` | ✅ |
 | `auth_bearer` | ✅ |
+| `body` | ✅ |
+| `json` | ✅ |
 | `user_data` | ✅ |
-| `max_redirects` | ❌ ignored, redirects are not followed, `getInfo('redirect_url')` gives the target |
-| `verify_peer` | ❌ ignored |
-| `verify_host` | ❌ ignored |
-| `cafile` | ❌ ignored |
-| `proxy` | ❌ ignored |
-| `http_version` | ❌ |
-| `on_progress` | ❌ |
-| `resolve` | ❌ |
-| `local_cert` | ❌ |
-| `local_pk` | ❌ |
-| `ciphers` | ❌ |
+| `buffer` | ✅ |
+| `timeout` | ✅ seconds without any output of the script |
+| `max_duration` | ✅ redirects included |
+| `max_redirects` | ✅ on the same host only, see [Behavioral Differences](#behavioral-differences) |
+| `on_progress` | ✅ called when the response is complete, not while the script runs |
+| `auth_ntlm` | ❌ refused |
+| `http_version`, `extra` | ❌ ignored |
+| `proxy`, `no_proxy`, `resolve`, `bindto` | ❌ ignored |
+| `verify_peer`, `verify_host`, `cafile`, and the other options of TLS | ❌ ignored |
+
+An unknown option throws an `InvalidArgumentException`.
 
 ### WordPress Requests
 
@@ -398,7 +400,7 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 
 ### Behavioral Differences
 
-With Guzzle, PHP itself reads the request and sends the response, through its built-in server. The lines below about forms, uploads, cookies, sessions, `Content-Type`, `php://input` and `filter_input()` are for the other ways to send a request.
+With Guzzle, Symfony HttpClient and WordPress Requests, PHP itself reads the request and sends the response, through its built-in server. The lines below about forms, uploads, cookies, sessions, `Content-Type`, `php://input` and `filter_input()` are for `Client::request()`.
 
 - **Script resolution**: The path of the URL decides which script runs:
     - `/page.php`, or `/page.php/`, runs this file of the document root.
@@ -408,6 +410,9 @@ With Guzzle, PHP itself reads the request and sends the response, through its bu
     The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started. The `index.php` of a directory is the exception: `file` gets the request instead.
 - **Host**: The host of the URL only fills `$_SERVER`, every request is answered from your document root. When the HTTP client follows a redirect to another site, that site is never contacted, your document root answers instead. Guzzle and WordPress Requests follow redirects, and so do Symfony's `HttpBrowser` and decorators such as `NoPrivateNetworkHttpClient`.
 - **WordPress Requests without `blocking`**: With `'blocking' => false`, as WordPress does for `wp-cron.php`, Requests doesn't want the response. The script still runs to its end before the call returns, because PHP stops with the request. The `timeout` option is ignored, the limit is 60 seconds. If the script fails or takes longer, the caller is not told. An exception is only thrown when PHP can't start or refuses the request.
+- **Redirects with Symfony HttpClient**: They are followed on the same host only. `http` and `https` with their default ports are the same host, another port or a subdomain such as `www.` is not. The other redirects are not followed: the response is the `3xx` one, and `getInfo('redirect_url')` gives the target.
+- **Responses of Symfony HttpClient**: `stream()` gives nothing before the end of the script, and the whole body is kept in memory, even with `'buffer' => false`. If the script fails after its headers, you get the exception but not the status. A response that is destroyed without being read waits for the end of the script, not only for its headers. The ones you still have when your process ends are waited for too. Call `cancel()` to stop PHP.
+- **Large responses of Symfony HttpClient**: PHP gives up a large response that nobody reads for ten seconds, and the response throws a `TransportExceptionInterface`. Reading any response of the client is enough to receive the others.
 - **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, even when `display_errors` is on, where PHP under a web server keeps the `200`. If the script had already set another status, it is kept, except after an uncaught exception, which always returns a `500`.
 - **Shutdown functions and destructors**: A fatal error there returns a `500` too, and a status or a header set there is kept, even if the script has already printed something. A fatal error in an output callback is only detected if the script flushes the buffer itself, not if PHP does it after the destructors. `exit(255)` in a destructor returns a `500`, because it looks like a fatal error.
 - **`Content-Type`**: The client only sees a type sent with `header()`. When PHP sets it internally, as `SoapServer` does, that type is lost and the response says `text/html`. In this case, send it from the script too: `header('Content-Type: text/xml; charset=utf-8')`.
