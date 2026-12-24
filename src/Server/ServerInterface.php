@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace n5s\HttpCli\Server;
+
+use InvalidArgumentException;
+use n5s\HttpCli\DocumentRoot\Script;
+use n5s\HttpCli\Exception\TransportException;
+use n5s\HttpCli\Request\Request;
+use n5s\HttpCli\Request\TransferOptions;
+
+/**
+ * Runs a script with PHP as a web server does. Several requests can run at the same time.
+ *
+ * @internal
+ */
+interface ServerInterface
+{
+    /**
+     * Start PHP for a request, without waiting for it: select() does the rest.
+     *
+     * @param array<string, string|null> $serverParams Entries of $_SERVER, null for one that must not exist
+     * @throws InvalidArgumentException When PHP would refuse the request
+     * @throws TransportException When PHP can't be started
+     */
+    public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions()): Connection;
+
+    /**
+     * Move every request that is not over, then wait until one of them has something to send or to read.
+     *
+     * It never throws what makes a request fail: its connection does, when it is asked for the response.
+     *
+     * @param float $timeout Seconds to wait at most. It can be less even if nothing happens.
+     */
+    public function select(float $timeout): void;
+
+    /**
+     * Give up a request that is not over.
+     */
+    public function stop(Connection $connection): void;
+}
