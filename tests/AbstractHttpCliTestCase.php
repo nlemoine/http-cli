@@ -57,7 +57,7 @@ abstract class AbstractHttpCliTestCase extends TestCase
         // Windows can give a short name (RUNNER~1), which realpath() keeps in the target of a link
         $location = DIRECTORY_SEPARATOR === '\\' ? (string) realpath(sys_get_temp_dir()) : '';
         $this->temporaryDirectory = (new TemporaryDirectory($location))
-            ->name('http-cli-test-' . uniqid())
+            ->name('http-cli-test-' . bin2hex(random_bytes(6)))
             ->create();
 
         $this->tempDir = $this->temporaryDirectory->path();

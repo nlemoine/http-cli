@@ -68,6 +68,7 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
                     echo "not found";
                     break;
                 case "/late-error":
+                    ob_start(); // PHP has no buffer without a php.ini, and would send the status with the first output
                     register_shutdown_function(function (): void {
                         header("X-Late: yes");
                         eval("break;");
