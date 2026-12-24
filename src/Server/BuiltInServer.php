@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Server;
 use BadMethodCallException;
 use FilesystemIterator;
 use n5s\HttpCli\DocumentRoot\Script;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
@@ -158,7 +159,7 @@ final class BuiltInServer implements ServerInterface
             unset($this->requests[$id]);
             self::removeDirectory($directory);
 
-            throw $e instanceof ExceptionInterface ? new TransportException('Could not start PHP: ' . $e->getMessage(), 0, $e) : $e;
+            throw $e instanceof ExceptionInterface ? new ConnectException('Could not start PHP: ' . $e->getMessage(), 0, $e) : $e;
         }
 
         return $connection;
@@ -269,7 +270,7 @@ final class BuiltInServer implements ServerInterface
             if ($isRunning && preg_match('#\(http://127\.0\.0\.1:(\d+)\) started#', $this->requests[$id]['errorOutput'], $matches) === 1) {
                 $connection->open((int) $matches[1]);
             } elseif (! $isRunning) {
-                throw new TransportException('PHP ended before it could receive the request: ' . trim($this->getErrorOutput($id, false)));
+                throw new ConnectException('PHP ended before it could receive the request: ' . trim($this->getErrorOutput($id, false)));
             }
         }
 

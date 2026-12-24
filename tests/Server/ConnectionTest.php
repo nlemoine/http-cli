@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests\Server;
 
 use InvalidArgumentException;
 use LogicException;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
@@ -506,7 +507,7 @@ final class ConnectionTest extends TestCase
         $port = self::getPort($server);
         fclose($server);
 
-        $this->expectException(TransportException::class);
+        $this->expectException(ConnectException::class);
         $this->expectExceptionMessage('Could not connect to PHP: ');
 
         (new Connection(new Request('GET', '/'), 'secret', new TransferOptions()))->open($port);

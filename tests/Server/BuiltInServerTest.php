@@ -9,6 +9,7 @@ use BadMethodCallException;
 use Closure;
 use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\Script;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
@@ -943,7 +944,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         // PHP runs the file as a program, and gives it the options of the server
         $connection = $this->send($this->createServer(['-f', $this->testDocumentRoot . '/index.php', '--']), new Request('GET', '/'));
 
-        $this->expectException(TransportException::class);
+        $this->expectException(ConnectException::class);
         $this->expectExceptionMessage('PHP ended before it could receive the request: reason');
         $connection->getStatusCode();
     }
