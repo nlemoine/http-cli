@@ -121,6 +121,16 @@ abstract class AbstractHttpCliTestCase extends TestCase
     }
 
     /**
+     * Seconds of processor that this process has used, without its children
+     */
+    protected static function getCpuTime(): float
+    {
+        $usage = getrusage() ?: [];
+
+        return ($usage['ru_utime.tv_sec'] ?? 0) + ($usage['ru_stime.tv_sec'] ?? 0) + (($usage['ru_utime.tv_usec'] ?? 0) + ($usage['ru_stime.tv_usec'] ?? 0)) / 1e6;
+    }
+
+    /**
      * Neither the process of the script nor the files of its request.
      */
     protected function assertNothingIsLeft(): void

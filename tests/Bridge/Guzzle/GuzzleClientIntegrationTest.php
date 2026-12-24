@@ -24,6 +24,22 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
 {
+    private const string REQUEST_SCRIPT = <<<'PHP'
+        <?php
+        $headers = array_filter($_SERVER, static fn (string $name): bool => preg_match('/^(CONTENT_|PHP_AUTH_|HTTP_(?!HOST$|USER_AGENT$|CONTENT_))/', $name) === 1, ARRAY_FILTER_USE_KEY);
+        ksort($headers);
+        echo json_encode([
+            'method' => $_SERVER['REQUEST_METHOD'],
+            'query' => $_SERVER['QUERY_STRING'] ?? '',
+            'get' => $_GET,
+            'post' => $_POST,
+            'cookies' => $_COOKIE,
+            'files' => array_map(static fn (array $file): array => array_diff_key($file, ['tmp_name' => 1, 'full_path' => 1]), $_FILES),
+            'input' => file_get_contents('php://input'),
+            'headers' => $headers,
+        ]);
+        PHP;
+
     private GuzzleClient $client;
 
     protected function setUp(): void
@@ -172,7 +188,7 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
 
     public function testCookiesOfTheScriptReachTheCookieJar(): void
     {
-        $this->createTestFile('login', '<?php setcookie("user", "john", time() + 3600, "/"); setcookie("theme", "dark", 0, "/"); session_name("app"); session_id("chosen"); session_start();');
+        $this->createTestFile('login', '<?php setcookie("user", "john", time() + 3600, "/"); setcookie("theme", "dark", 0, "/"); session_name("app"); session_id("chosen"); session_start(["use_strict_mode" => false]);');
         $this->createTestFile('logout', '<?php setcookie("user", "", 0, "/");');
         $jar = new CookieJar();
         $options = [
@@ -215,11 +231,60 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
     }
 
     /**
-     * @return iterable<string, array{array<string, mixed>, array<mixed>}>
+     * What PHP gives to a script for the same call over HTTP.
+     *
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $expected
      */
-    public static function rawBodyProvider(): iterable
+    #[DataProvider('provideRequests')]
+    public function testTheScriptGetsTheRequest(string $method, string $uri, array $options, array $expected): void
     {
-        yield 'form_params' => [[
+        $this->createTestFile('request', self::REQUEST_SCRIPT);
+
+        $response = $this->client->request($method, $uri, $options);
+        $actual = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame([
+            'method' => $method,
+            'query' => '',
+            'get' => [],
+            'post' => [],
+            'cookies' => [],
+            'files' => [],
+            'input' => '',
+            'headers' => [],
+            ...$expected,
+        ], $actual);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array<string, mixed>, array<string, mixed>}>
+     */
+    public static function provideRequests(): iterable
+    {
+        yield 'no option' => ['GET', '/request.php', [], []];
+        yield 'empty JSON object' => ['POST', '/request.php', [
+            RequestOptions::JSON => new \stdClass(),
+        ], [
+            'input' => '{}',
+            'headers' => [
+                'CONTENT_LENGTH' => '2',
+                'CONTENT_TYPE' => 'application/json',
+            ],
+        ]];
+        yield 'JSON' => ['POST', '/request.php', [
+            RequestOptions::JSON => [
+                'object' => new \stdClass(),
+                'path' => '/é',
+            ],
+        ], [
+            'input' => '{"object":{},"path":"\/\u00e9"}',
+            'headers' => [
+                'CONTENT_LENGTH' => '31',
+                'CONTENT_TYPE' => 'application/json',
+            ],
+        ]];
+        yield 'form' => ['POST', '/request.php', [
             RequestOptions::FORM_PARAMS => [
                 'name' => 'John Doe',
                 'tags' => ['a', 'b&c'],
@@ -230,43 +295,215 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
                 'tags' => ['a', 'b&c'],
             ],
             'input' => 'name=John+Doe&tags%5B0%5D=a&tags%5B1%5D=b%26c',
-            'files' => [],
-        ]];
-        yield 'body with the type of a form' => [[
-            RequestOptions::HEADERS => [
-                'content-type' => 'application/x-www-form-urlencoded; charset=UTF-8',
+            'headers' => [
+                'CONTENT_LENGTH' => '45',
+                'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
             ],
-            RequestOptions::BODY => 'a=1&b=2',
-        ], [
-            'post' => [
+        ]];
+        // PHP only parses the forms of the POST method
+        yield 'form with PUT' => ['PUT', '/request.php', [
+            RequestOptions::FORM_PARAMS => [
                 'a' => '1',
-                'b' => '2',
             ],
-            'input' => 'a=1&b=2',
-            'files' => [],
+        ], [
+            'input' => 'a=1',
+            'headers' => [
+                'CONTENT_LENGTH' => '3',
+                'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+            ],
         ]];
-        // Guzzle sends no type for this body
-        yield 'body without a type' => [[
+        yield 'headers in lowercase' => ['POST', '/request.php', [
+            RequestOptions::HEADERS => [
+                'content-type' => 'text/x-custom',
+                'x-multi' => ['one', 'two'],
+            ],
+            RequestOptions::BODY => 'raw',
+        ], [
+            'input' => 'raw',
+            'headers' => [
+                'CONTENT_LENGTH' => '3',
+                'CONTENT_TYPE' => 'text/x-custom',
+                'HTTP_X_MULTI' => 'one, two',
+            ],
+        ]];
+        // Guzzle sends no type for these bodies
+        yield 'string' => ['POST', '/request.php', [
             RequestOptions::BODY => 'a=1',
         ], [
-            'post' => [],
             'input' => 'a=1',
-            'files' => [],
+            'headers' => [
+                'CONTENT_LENGTH' => '3',
+            ],
         ]];
+        yield 'empty body' => ['POST', '/request.php', [], [
+            'headers' => [
+                'CONTENT_LENGTH' => '0',
+            ],
+        ]];
+        yield 'body of GET' => ['GET', '/request.php', [
+            RequestOptions::BODY => 'a=1',
+        ], [
+            'input' => 'a=1',
+            'headers' => [
+                'CONTENT_LENGTH' => '3',
+            ],
+        ]];
+        // Over HTTP, cURL sends it in parts: PHP has the same body, without a CONTENT_LENGTH
+        yield 'generator' => ['POST', '/request.php', [
+            RequestOptions::BODY => (static function (): iterable {
+                yield 'part 1, ';
+                yield 'part 2';
+            })(),
+        ], [
+            'input' => 'part 1, part 2',
+            'headers' => [
+                'CONTENT_LENGTH' => '14',
+            ],
+        ]];
+        yield 'query of the URL' => ['GET', '/request.php?z=1&a=2&a=3&b[]=1&b[]=%20&e=', [], [
+            'query' => 'z=1&a=2&a=3&b%5B%5D=1&b%5B%5D=%20&e=',
+            'get' => [
+                'z' => '1',
+                'a' => '3',
+                'b' => ['1', ' '],
+                'e' => '',
+            ],
+        ]];
+        // Replaces the one of the URL
+        yield 'query' => ['GET', '/request.php?x=1', [
+            RequestOptions::QUERY => [
+                'q' => 'a b',
+                'n' => ['1', '2'],
+            ],
+        ], [
+            'query' => 'q=a%20b&n%5B0%5D=1&n%5B1%5D=2',
+            'get' => [
+                'q' => 'a b',
+                'n' => ['1', '2'],
+            ],
+        ]];
+        yield 'cookie jar' => ['GET', '/request.php', [
+            RequestOptions::COOKIES => new CookieJar(false, [
+                [
+                    'Name' => 'encoded',
+                    'Value' => 'x%20y',
+                    'Domain' => 'localhost',
+                ],
+                [
+                    'Name' => 'other-domain',
+                    'Value' => '1',
+                    'Domain' => 'other.example',
+                ],
+                [
+                    'Name' => 'other-path',
+                    'Value' => '1',
+                    'Domain' => 'localhost',
+                    'Path' => '/admin',
+                ],
+                [
+                    'Name' => 'expired',
+                    'Value' => '1',
+                    'Domain' => 'localhost',
+                    'Expires' => 1,
+                ],
+                [
+                    'Name' => 'secure',
+                    'Value' => '1',
+                    'Domain' => 'localhost',
+                    'Secure' => true,
+                ],
+            ]),
+        ], [
+            'cookies' => [
+                'encoded' => 'x y',
+            ],
+            'headers' => [
+                'HTTP_COOKIE' => 'encoded=x%20y',
+            ],
+        ]];
+        yield 'basic authentication' => ['GET', '/request.php', [
+            RequestOptions::AUTH => ['user', 'pa:ss'],
+        ], [
+            'headers' => [
+                'HTTP_AUTHORIZATION' => 'Basic dXNlcjpwYTpzcw==',
+                'PHP_AUTH_PW' => 'pa:ss',
+                'PHP_AUTH_USER' => 'user',
+            ],
+        ]];
+        yield 'credentials of the URL' => ['GET', 'http://u%40x:p@localhost/request.php', [], [
+            'headers' => [
+                'HTTP_AUTHORIZATION' => 'Basic dUB4OnA=',
+                'PHP_AUTH_PW' => 'p',
+                'PHP_AUTH_USER' => 'u@x',
+            ],
+        ]];
+        yield 'header rather than the credentials of the URL' => ['GET', 'http://u:p@localhost/request.php', [
+            RequestOptions::HEADERS => [
+                'authorization' => 'Bearer token',
+            ],
+        ], [
+            'headers' => [
+                'HTTP_AUTHORIZATION' => 'Bearer token',
+            ],
+        ]];
+        yield 'options of a connection' => ['GET', '/request.php', [
+            RequestOptions::VERIFY => false,
+            RequestOptions::CONNECT_TIMEOUT => 0.001,
+            RequestOptions::PROXY => 'http://127.0.0.1:1',
+            RequestOptions::DEBUG => false,
+            RequestOptions::FORCE_IP_RESOLVE => 'v6',
+            RequestOptions::EXPECT => true,
+            RequestOptions::VERSION => '1.0',
+        ], []];
     }
 
-    /**
-     * @param array<string, mixed> $options
-     * @param array<mixed> $expected
-     */
-    #[DataProvider('rawBodyProvider')]
-    public function testBodyOfAPostRequest(array $options, array $expected): void
+    public function testMultipart(): void
     {
-        $this->createTestFile('form', '<?php echo json_encode(["post" => $_POST, "input" => file_get_contents("php://input"), "files" => $_FILES]);');
+        $this->createTestFile('request', self::REQUEST_SCRIPT);
 
-        $response = $this->client->post('/form.php', $options);
+        $response = $this->client->post('/request.php', [
+            RequestOptions::MULTIPART => [
+                [
+                    'name' => 'tags[]',
+                    'contents' => 'a',
+                ],
+                [
+                    'name' => 'tags[]',
+                    'contents' => 'b',
+                ],
+                [
+                    'name' => 'files[x]',
+                    'contents' => 'contents',
+                    'filename' => 'a.txt',
+                    'headers' => [
+                        'Content-Type' => 'text/x-test',
+                    ],
+                ],
+            ],
+        ]);
+        $actual = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
 
-        $this->assertSame($expected, json_decode((string) $response->getBody(), true));
+        $this->assertSame([
+            'tags' => ['a', 'b'],
+        ], $actual['post']);
+        $this->assertSame([
+            'files' => [
+                'name' => [
+                    'x' => 'a.txt',
+                ],
+                'type' => [
+                    'x' => 'text/x-test',
+                ],
+                'error' => [
+                    'x' => UPLOAD_ERR_OK,
+                ],
+                'size' => [
+                    'x' => 8,
+                ],
+            ],
+        ], $actual['files']);
+        // PHP keeps nothing of a form with files
+        $this->assertSame('', $actual['input']);
     }
 
     public function testCookiesGoBackToTheScript(): void
@@ -313,16 +550,5 @@ final class GuzzleClientIntegrationTest extends AbstractHttpCliTestCase
             ],
             'a=%2541; a=2',
         ], json_decode((string) $response->getBody(), true));
-    }
-
-    public function testBasicAuth(): void
-    {
-        $this->createTestFile('auth', '<?php echo json_encode([$_SERVER["PHP_AUTH_USER"] ?? null, $_SERVER["PHP_AUTH_PW"] ?? null]);');
-
-        $response = $this->client->get('/auth.php', [
-            RequestOptions::AUTH => ['user', 'pa:ss'],
-        ]);
-
-        $this->assertSame('["user","pa:ss"]', (string) $response->getBody());
     }
 }

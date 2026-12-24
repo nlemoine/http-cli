@@ -66,7 +66,7 @@ Use your favorite HTTP client library - just swap in our handler.
 composer require guzzlehttp/guzzle
 ```
 
-Guzzle 7.10+ and 8.x are supported. With Guzzle 8, a failure that carries a response (such as an exception thrown in `on_headers`) is a `GuzzleHttp\Exception\ResponseException`: catch that class to call `getResponse()`.
+Guzzle 7.10+ and 8.x are supported.
 
 ```php
 use GuzzleHttp\Client;
@@ -87,6 +87,23 @@ $response = $client->post('/api/users', [
     'json' => ['name' => 'John'],
 ]);
 ```
+
+`requestAsync()`, `Pool` and `GuzzleHttp\Promise\Utils` run the scripts at the same time, one PHP process for each request:
+
+```php
+use GuzzleHttp\Promise\Utils;
+
+$responses = Utils::unwrap([
+    'users' => $client->requestAsync('GET', '/api/users'),
+    'posts' => $client->requestAsync('GET', '/api/posts'),
+]);
+```
+
+As with the cURL handler of Guzzle, the requests only start and progress while you wait for one of them. Wait for the promises you create, or `cancel()` them, which stops PHP. PHP gives up a large response that nobody reads for ten seconds, and its request fails.
+
+The script runs with the built-in server of PHP, and the handler gets the request as Guzzle has built it. The `globalsHandler` of the client is not called: use its `serverParams` and `env` instead.
+
+A `timeout` throws what Guzzle throws over HTTP: a `ConnectException` with Guzzle 7. With Guzzle 8, it is a `NetworkTimeoutException` before the headers of the response, and a `ResponseTimeoutException` after them. A `ConnectException` then means that the script has not run, because PHP could not start. With Guzzle 8, a failure that carries a response (such as an exception thrown in `on_headers`) is a `ResponseException`: catch that class to call `getResponse()`.
 
 ### Symfony HttpClient
 
@@ -273,29 +290,35 @@ Keep `allowedRoots` as narrow as you can: a symbolic link placed in the document
 
 | Option | Supported |
 |--------|-----------|
-| `timeout` | ✅ |
+| `timeout` | ✅ for the whole request, no limit by default, as in Guzzle |
+| `read_timeout` | ✅ only with `stream` |
+| `delay` | ✅ |
 | `headers` | ✅ |
 | `query` | ✅ |
 | `body` | ✅ |
 | `json` | ✅ |
 | `form_params` | ✅ |
-| `multipart` | ✅ only in `php://input`, see [Limitations](#limitations) |
-| `auth` | ✅ |
+| `multipart` | ✅ |
+| `auth` | ✅ basic only |
 | `cookies` | ✅ |
 | `allow_redirects` | ✅ |
 | `http_errors` | ✅ |
-| `decode_content` | ✅ |
-| `version` | ✅ |
-| `sink` | ✅ |
+| `decode_content` | ✅ `gzip` and `deflate` |
+| `version` | ✅ `1.0` and `1.1`, the script always gets `HTTP/1.1` |
+| `sink` | ✅ written while the script runs, left as it is when the response can't have a body (`HEAD`, `204`, `304`) |
+| `stream` | ✅ but the promise resolves when the whole body is there |
 | `on_headers` | ✅ (callback) |
 | `on_stats` | ✅ (callback) |
+| `progress` | ✅ (callback) called when the body arrives, not while the request is sent |
 | `connect_timeout` | ❌ ignored |
 | `verify` | ❌ ignored |
 | `cert` | ❌ ignored |
 | `proxy` | ❌ ignored |
-| `ssl_key` | ❌ |
-| `progress` | ❌ |
-| `debug` | ❌ |
+| `ssl_key` | ❌ ignored |
+| `curl` | ❌ ignored |
+| `debug` | ❌ ignored |
+
+Any other option is ignored too.
 
 ### Symfony HttpClient
 
@@ -368,12 +391,14 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 | WebSockets | Requires persistent connection |
 | Server-Sent Events | Requires streaming connection |
 | Real SSL/TLS | No actual HTTPS handshake (URLs are parsed, not connected) |
-| Output streaming | Response is captured after script completes |
+| Output streaming | Response is captured after script completes. With Guzzle, `sink`, `on_headers` and `progress` get it while the script runs |
 | `fastcgi_finish_request()` | FPM-specific function |
 | APCu user cache | Not shared between CLI processes |
 | OPcache benefits | Each process starts fresh |
 
 ### Behavioral Differences
+
+With Guzzle, PHP itself reads the request and sends the response, through its built-in server. The lines below about forms, uploads, cookies, sessions, `Content-Type`, `php://input` and `filter_input()` are for the other ways to send a request.
 
 - **Script resolution**: The path of the URL decides which script runs:
     - `/page.php`, or `/page.php/`, runs this file of the document root.
@@ -390,7 +415,7 @@ Running PHP scripts via CLI instead of a web server comes with inherent limitati
 - **Performance**: Process spawning overhead, but no DNS resolution, TCP/SSL handshake, or network latency
 - **`$_SERVER` values**: Some values like `SERVER_SOFTWARE` will differ from Apache/nginx
 - **Forms**: A body given as a string fills `$_POST` for a `POST` with a `Content-Type: application/x-www-form-urlencoded` header only, as PHP does, and `php://input` has it too. PHP's `post_max_size` is not applied. `formParams()` is different: it also fills `$_POST` for a `PUT`, a `PATCH` or a `DELETE`, and `php://input` stays empty.
-- **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would. A body already encoded as `multipart/form-data`, which is what Guzzle sends for its `multipart` option, is not parsed: the script only finds it in `php://input`, `$_POST` and `$_FILES` stay empty.
+- **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would. A body already encoded as `multipart/form-data` is not parsed: the script only finds it in `php://input`, `$_POST` and `$_FILES` stay empty.
 - **Cookies**: `setcookie()` and `setrawcookie()` do what PHP does: same `Set-Cookie` header, and same errors for the names, values and options it refuses, which depend on your PHP version. The messages for a missing argument or a wrong type are a bit different. The script can still call them after it has printed something, like `header()`.
 - **Cookies of the request**: A `Cookie` header and the `cookies()` option both fill `$_COOKIE` and `HTTP_COOKIE`. The header is read as PHP does. Give the values of `cookies()` without encoding them, the library does it. When both have a cookie with the same name, the script gets the one of `cookies()`.
 - **Session handling**: Works but uses an in-memory handler, not file-based persistence. If the session contains an enum that your process can't autoload, `getSession()` returns an empty array.

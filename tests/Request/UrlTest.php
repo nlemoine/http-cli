@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Tests\Request;
 use InvalidArgumentException;
 use n5s\HttpCli\Request\Url;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class UrlTest extends TestCase
@@ -84,5 +85,17 @@ final class UrlTest extends TestCase
         yield 'LF after the host' => ["http://h\n"];
         yield 'NUL' => ["http://h/\0"];
         yield 'LF in the fragment' => ["/a#\n"];
+    }
+
+    #[TestWith(['http://h/', null])]
+    #[TestWith(['http://u:p@h/', 'u:p'])]
+    #[TestWith(['http://u@h/', 'u:'])]
+    #[TestWith(['http://u:@h/', 'u:'])]
+    #[TestWith(['http://u%40x:p%3A+%20q@h/', 'u@x:p:+ q'])]
+    public function testGetAuthorization(string $url, ?string $credentials): void
+    {
+        $expected = $credentials === null ? null : 'Basic ' . base64_encode($credentials);
+
+        $this->assertSame($expected, Url::parse($url)->getAuthorization());
     }
 }
