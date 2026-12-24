@@ -131,8 +131,19 @@ final class StaticFilesTest extends AbstractHttpCliTestCase
      */
     public static function linkTargetsTheFilesystemMayTreatAsEqualProvider(): iterable
     {
-        yield 'directory in another case' => ['shared/app.css', 'SHARED/app.css', 'link.css'];
         yield 'hidden file behind a zero width non-joiner' => ['.auth.json', "\u{200C}.auth.json", 'link.json'];
+    }
+
+    public function testLinkTargetInAnotherCase(): void
+    {
+        $this->write($this->tempDir . '/shared/app.css', '');
+        symlink($this->tempDir . '/SHARED/app.css', $this->testDocumentRoot . '/link.css');
+
+        $resolved = (new StaticFiles([$this->tempDir]))->resolve($this->documentRootRealPath, '/link.css');
+
+        // Windows gives the name on disk. Elsewhere it is the one of the link, or there is no such file.
+        $expected = \DIRECTORY_SEPARATOR === '\\' ? [realpath($this->tempDir . '/shared/app.css'), 'text/css; charset=UTF-8'] : null;
+        $this->assertSame($expected, $resolved);
     }
 
     public function testDirectoryThatCannotBeListedIsRefused(): void
