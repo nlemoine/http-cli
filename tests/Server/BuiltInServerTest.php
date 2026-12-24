@@ -1111,6 +1111,27 @@ final class BuiltInServerTest extends AbstractServerTestCase
     }
 
     /**
+     * The server stops PHP after all of them, whoever comes first.
+     */
+    public function testAShutdownFunctionCanWaitForItsRequest(): void
+    {
+        $this->createTestFile('index', '<?php ' . self::REMEMBER . ' usleep(200000); echo "ok";');
+
+        $output = $this->runCaller(<<<'PHP'
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+            register_shutdown_function(static function () use ($server, $connection): void {
+                while (! $connection->isClosed()) {
+                    $server->select(1.0);
+                }
+                echo $connection->getContent();
+            });
+            PHP)->getOutput();
+
+        $this->assertSame('ok', $output);
+        $this->assertNothingIsLeft();
+    }
+
+    /**
      * The shutdown functions and the destructor of the server have run before.
      */
     public function testNothingIsLeftByARequestOfADestructor(): void

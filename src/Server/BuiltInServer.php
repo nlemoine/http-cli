@@ -511,10 +511,13 @@ final class BuiltInServer implements ServerInterface
         $this->processId = self::getProcessId();
         self::createDirectory($directory . DIRECTORY_SEPARATOR . 'sessions');
 
-        // A fatal error runs the shutdown functions and not the destructors
+        // A fatal error runs the shutdown functions and not the destructors. Registered by another one to be the last: the
+        // ones of the application can still wait for their requests.
         $server = WeakReference::create($this);
         register_shutdown_function(static function () use ($server): void {
-            $server->get()?->shutdown();
+            register_shutdown_function(static function () use ($server): void {
+                $server->get()?->shutdown();
+            });
         });
 
         return $directory;
