@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Server;
 
 use n5s\HttpCli\Exception\ConnectException;
 use Symfony\Component\Process\Exception\ExceptionInterface;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 /**
@@ -25,7 +26,24 @@ final class ServerProcess
      */
     private const float STOP_TIMEOUT = 0.3;
 
+    /**
+     * Runs the command given as arguments, and kills it at SIGTERM or once the standard input is closed. The system closes
+     * it when the current process dies, whatever kills it, unless a copy made with pcntl_fork() keeps it open. The messages
+     * of the shell itself are not kept.
+     *
+     * It waits for the end of both processes: in a container without an init process, nobody else would, and each request
+     * would leave a zombie. The signal can come before it knows the ID: "kill" fails then, and "wait" alone would wait for
+     * a process that nobody stops. The variable has a name that the environment doesn't have, it would give another ID. The
+     * signal can also come once the command has ended by itself: it would interrupt the last "wait".
+     */
+    private const string WATCHDOG = 'trap \'kill -9 $http_cli_pid && wait $http_cli_pid\' TERM; exec 3<&0; "$@" & http_cli_pid=$!; exec 2>/dev/null; (read -r line <&3; kill -9 $http_cli_pid) & w=$!; wait $http_cli_pid; s=$?; trap \'\' TERM; kill -9 $w; wait $w; exit $s';
+
     private readonly Process $process;
+
+    /**
+     * Standard input of the watchdog
+     */
+    private readonly ?InputStream $input;
 
     private string $errorOutput = '';
 
@@ -34,14 +52,20 @@ final class ServerProcess
     /**
      * @param list<string> $command
      * @param array<string, string|false> $env
+     * @param bool $isWatched Whether a shell kills the process when the current one dies, and at once when it is stopped.
+     *                        Windows has none.
      */
     public function __construct(
         array $command,
         string $workingDirectory,
         array $env,
         public readonly TemporaryDirectory $directory,
+        bool $isWatched = false,
     ) {
-        $this->process = new Process($command, $workingDirectory, $env, timeout: null);
+        $this->input = $isWatched ? new InputStream() : null;
+        // The one that proc_open() runs too. It gets the command as arguments: it reads nothing in them.
+        $command = $isWatched ? ['/bin/sh', '-c', self::WATCHDOG, 'sh', ...$command] : $command;
+        $this->process = new Process($command, $workingDirectory, $env, $this->input, null);
         // The process would keep everything
         $this->process->disableOutput();
     }
@@ -98,6 +122,8 @@ final class ServerProcess
 
     public function stop(): void
     {
+        // The signal can come before the shell knows which process to kill
+        $this->input?->close();
         $this->process->stop(self::STOP_TIMEOUT);
     }
 }

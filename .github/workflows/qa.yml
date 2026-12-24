@@ -23,8 +23,8 @@ jobs:
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-  built-in-server:
-    name: Built-in server on ${{ matrix.os }}, PHP ${{ matrix.php }}
+  tests:
+    name: Tests on ${{ matrix.os }}, PHP ${{ matrix.php }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
