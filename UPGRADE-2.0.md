@@ -16,10 +16,10 @@ PHP 8.3 or newer is required.
 | `n5s\HttpCli\StaticFiles` | `n5s\HttpCli\DocumentRoot\StaticFiles` |
 | `n5s\HttpCli\Guzzle\CliHandler` | `n5s\HttpCli\Bridge\Guzzle\CliHandler` |
 | `n5s\HttpCli\Symfony\CliClient` | `n5s\HttpCli\Bridge\Symfony\CliClient` |
-| `n5s\HttpCli\Symfony\CliResponse` | `n5s\HttpCli\Bridge\Symfony\CliResponse` |
+| `n5s\HttpCli\Symfony\CliResponse` | removed, see [Symfony HttpClient](#symfony-httpclient) |
 | `n5s\HttpCli\WordPress\Cli` | `n5s\HttpCli\Bridge\WordPress\Cli` |
 | `n5s\HttpCli\Guzzle\GuzzleToRequestOptionsAdapter` | removed, see [Guzzle](#guzzle) |
-| `n5s\HttpCli\Symfony\SymfonyToRequestOptionsAdapter` | `n5s\HttpCli\Bridge\Symfony\SymfonyToRequestOptionsAdapter` |
+| `n5s\HttpCli\Symfony\SymfonyToRequestOptionsAdapter` | removed, see [Symfony HttpClient](#symfony-httpclient) |
 | `n5s\HttpCli\WordPress\WordPressToRequestOptionsAdapter` | removed |
 
 ## Client
@@ -47,6 +47,21 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 - PHP reads the request itself. `multipart` fills `$_POST` and `$_FILES`, and `form_params` fills `$_POST` for a `POST` only. With another method, read `php://input`.
 - The `globalsHandler` of the client is not called. Use its `serverParams` and `env` instead.
 - Sessions are the ones of PHP, in files. They last as long as the client, when the request sends the cookie of the session.
+
+## Symfony HttpClient
+
+`CliClient` keeps its constructor, `create()`, `createFromClient()` and `withOptions()`. It now runs the script with the built-in server of PHP, and does what the clients of Symfony do. `CliResponse`, `CliChunk` and `SymfonyToRequestOptionsAdapter` are removed: use `Symfony\Contracts\HttpClient\ResponseInterface` and `ChunkInterface` instead.
+
+- `request()` doesn't wait for the script any more, and several requests run at the same time. An error of the script or of the client is thrown when the response is read, no longer by `request()`. The invalid options still are.
+- An unread response waits for the script when it is destroyed or when your process ends. A destroyed one also throws an exception for a `3xx`, a `4xx`, a `5xx` or an error. Call `getStatusCode()` or `cancel()` when you don't need the content.
+- Redirects are followed on the same host and port, 20 at most. Set `max_redirects` to `0` to get the `3xx` response as before. The cookies that a redirect sets are sent with the next request.
+- `timeout` is the time without any output of the script, and throws a `TimeoutExceptionInterface`. It was the limit of the whole request: this is now `max_duration`, which throws a `TransportExceptionInterface`. Without a `timeout`, the one of `default_socket_timeout` applies, 60 seconds most of the time.
+- An option that Symfony doesn't know throws an `InvalidArgumentException`, no longer an `UnsupportedFeatureException`. The ones about the network are ignored.
+- `on_progress` is called.
+- PHP reads the body itself. `multipart/form-data` fills `$_POST` and `$_FILES`, and a form only fills `$_POST` for a `POST`.
+- The sessions are the ones of PHP: they last from one request of the client to the next one if you send the session cookie back, and `session.use_strict_mode` applies.
+- The response of a `HEAD` request has no content.
+- A path that matches no file gives a `404` when the client has no `file`.
 
 ## WordPress Requests
 

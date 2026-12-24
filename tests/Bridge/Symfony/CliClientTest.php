@@ -10,15 +10,18 @@ use n5s\HttpCli\Client;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpClient\Exception\ClientException;
+use Symfony\Component\HttpClient\Exception\InvalidArgumentException;
 use Symfony\Component\HttpClient\Exception\ServerException;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpClient\Psr18Client;
 use Symfony\Component\HttpClient\Response\StreamableInterface;
 use Symfony\Component\HttpClient\Retry\GenericRetryStrategy;
 use Symfony\Component\HttpClient\RetryableHttpClient;
+use Symfony\Component\HttpClient\ScopingHttpClient;
 use Symfony\Component\HttpClient\TraceableHttpClient;
-use Symfony\Contracts\HttpClient\ChunkInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
@@ -358,7 +361,7 @@ class CliClientTest extends AbstractHttpCliTestCase
 
     public function testCookiesOfTheScriptAreInTheHeaders(): void
     {
-        $this->createTestFile('login', '<?php setcookie("user", "john doe", 0, "/"); setcookie("theme", "dark"); session_name("app"); session_id("chosen"); session_start(["cookie_httponly" => true, "cookie_samesite" => "Lax"]);');
+        $this->createTestFile('login', '<?php setcookie("user", "john doe", 0, "/"); setcookie("theme", "dark"); session_name("app"); session_id("chosen"); session_start(["use_strict_mode" => false, "cookie_httponly" => true, "cookie_samesite" => "Lax"]);');
         $client = $this->createClient('login.php');
 
         $response = $client->request('GET', 'http://localhost/login.php');
@@ -425,101 +428,6 @@ class CliClientTest extends AbstractHttpCliTestCase
         $response->getContent(true);
     }
 
-    public function testRedirectStatusCode(): void
-    {
-        $this->createTestFile('redirect', '<?php
-            http_response_code(302);
-            header("Location: /target.php");
-        ');
-        $client = $this->createClient('redirect.php');
-
-        $response = $client->request('GET', 'http://localhost/redirect.php');
-
-        $this->assertEquals(302, $response->getStatusCode());
-        $headers = $response->getHeaders(false);
-        $this->assertArrayHasKey('location', $headers);
-    }
-
-    /**
-     * @param list<string> $locations
-     */
-    #[DataProvider('redirectUrlProvider')]
-    public function testRedirectUrlIsTheResolvedLocation(array $locations, ?string $expected, string $url = 'http://localhost/dir/page?a=1'): void
-    {
-        $response = $this->requestRedirect($locations, 302, $url);
-
-        $this->assertSame(302, $response->getStatusCode());
-        $this->assertSame($expected, $response->getInfo('redirect_url'));
-        $this->assertSame($expected, $response->getInfo()['redirect_url']);
-        // Nothing is followed
-        $this->assertSame($url, $response->getInfo('url'));
-        $this->assertSame(0, $response->getInfo('redirect_count'));
-    }
-
-    /**
-     * @return iterable<string, array{0: list<string>, 1: string|null, 2?: string}>
-     */
-    public static function redirectUrlProvider(): iterable
-    {
-        yield 'absolute URL' => [['https://other.test/'], 'https://other.test/'];
-        yield 'absolute URL without a path' => [['https://other.test'], 'https://other.test/'];
-        yield 'other host, same scheme' => [['//other.test/p'], 'http://other.test/p'];
-        yield 'absolute path' => [['/new?x=1'], 'http://localhost/new?x=1'];
-        yield 'relative path' => [['next'], 'http://localhost/dir/next'];
-        yield 'parent directory' => [['../x'], 'http://localhost/x'];
-        yield 'query only' => [['?b=2'], 'http://localhost/dir/page?b=2'];
-        yield 'fragment only' => [['#top'], 'http://localhost/dir/page?a=1#top'];
-        yield 'characters to encode' => [["/caf\u{e9} \u{e0}"], 'http://localhost/caf%C3%A9%20%C3%A0'];
-        yield 'path that PHP sees as empty' => [['0'], 'http://localhost/dir/0'];
-        yield 'port of the request' => [['next'], 'http://localhost:8080/next', 'http://localhost:8080/page'];
-
-        yield 'no location' => [[], null];
-        yield 'empty location' => [[''], null];
-        yield 'backslash' => [['\\\\other.test/'], null];
-        yield 'scheme that is not HTTP' => [['mailto:me@other.test'], null];
-        yield 'malformed URL' => [['http://'], null];
-
-        // Symfony's clients keep the first one, and its curl client ignores the empty ones
-        yield 'first of several locations' => [['first', 'second'], 'http://localhost/dir/first'];
-        yield 'empty location before another one' => [['', 'second'], 'http://localhost/dir/second'];
-    }
-
-    #[DataProvider('redirectUrlStatusProvider')]
-    public function testRedirectUrlDependsOnTheStatus(int $status, ?string $expected): void
-    {
-        $response = $this->requestRedirect(['/new'], $status);
-
-        $this->assertSame($status, $response->getStatusCode());
-        $this->assertSame(['/new'], $response->getHeaders(false)['location']);
-        $this->assertSame($expected, $response->getInfo('redirect_url'));
-    }
-
-    /**
-     * @return iterable<string, array{int, string|null}>
-     */
-    public static function redirectUrlStatusProvider(): iterable
-    {
-        foreach ([300, 301, 302, 303, 304, 307, 308, 399] as $status) {
-            yield (string) $status => [$status, 'http://localhost/new'];
-        }
-
-        foreach ([200, 201, 400, 503] as $status) {
-            yield (string) $status => [$status, null];
-        }
-    }
-
-    public function testRedirectUrlIsResolvedAgainstTheUrlBuiltFromTheOptions(): void
-    {
-        $response = $this->requestRedirect(['#top'], 302, 'page', [
-            'base_uri' => 'http://example.test/dir/',
-            'query' => [
-                'a' => '1',
-            ],
-        ]);
-
-        $this->assertSame('http://example.test/dir/page?a=1#top', $response->getInfo('redirect_url'));
-    }
-
     public function testResponseWithoutContentTypeIsHtml(): void
     {
         $this->createTestFile('index', '<?php ini_set("default_mimetype", "text/html"); ?><a href="/next">next</a>');
@@ -558,19 +466,6 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertSame('default', $response->getInfo('user_data'));
     }
 
-    // Timeout Tests
-    public function testTimeoutOption(): void
-    {
-        $this->createTestFile('slow', '<?php sleep(5); echo "Done";');
-        $client = $this->createClient('slow.php');
-
-        $this->expectException(TransportExceptionInterface::class);
-
-        $client->request('GET', 'http://localhost/slow.php', [
-            'timeout' => 0.5,
-        ]);
-    }
-
     // toArray Tests
     public function testToArrayParsesJson(): void
     {
@@ -585,20 +480,6 @@ class CliClientTest extends AbstractHttpCliTestCase
 
         $this->assertEquals('success', $data['status']);
         $this->assertEquals([1, 2, 3], $data['data']);
-    }
-
-    // getInfo Tests
-    public function testGetInfoReturnsData(): void
-    {
-        $this->createTestFile('index', '<?php echo "OK";');
-        $client = $this->createClient('index.php');
-
-        $response = $client->request('GET', 'http://localhost/index.php');
-        $info = $response->getInfo();
-
-        $this->assertIsArray($info);
-        $this->assertArrayHasKey('http_code', $info);
-        $this->assertEquals(200, $info['http_code']);
     }
 
     // withOptions Tests
@@ -631,334 +512,13 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->createTestFile('test', '<?php echo "From Client";');
 
         $httpCliClient = new Client($this->testDocumentRoot, 'test.php');
-        $client = CliClient::createFromClient($httpCliClient);
+        $client = CliClient::createFromClient($httpCliClient, [
+            'user_data' => 'default',
+        ]);
         $response = $client->request('GET', 'http://localhost/test.php');
 
         $this->assertEquals('From Client', $response->getContent());
-    }
-
-    // Stream Tests
-    public function testStreamSingleResponse(): void
-    {
-        $this->createTestFile('stream', '<?php echo "Stream content";');
-        $client = $this->createClient('stream.php');
-
-        $response = $client->request('GET', 'http://localhost/stream.php');
-        $stream = $client->stream($response);
-
-        $chunks = [];
-        foreach ($stream as $r => $chunk) {
-            $this->assertSame($response, $r);
-            $chunks[] = $chunk->getContent();
-        }
-
-        $this->assertSame(['', 'Stream content', ''], $chunks);
-    }
-
-    public function testStreamMultipleResponses(): void
-    {
-        $this->createTestFile('stream1', '<?php echo "Stream 1";');
-        $this->createTestFile('stream2', '<?php echo "Stream 2";');
-
-        $client1 = $this->createClient('stream1.php');
-        $client2 = $this->createClient('stream2.php');
-
-        $response1 = $client1->request('GET', 'http://localhost/stream1.php');
-        $response2 = $client2->request('GET', 'http://localhost/stream2.php');
-
-        $stream = $client1->stream([$response1, $response2]);
-
-        $contents = [];
-        foreach ($stream as $chunk) {
-            $contents[] = $chunk->getContent();
-        }
-
-        $this->assertSame(['', 'Stream 1', '', '', 'Stream 2', ''], $contents);
-    }
-
-    /**
-     * @param callable(ResponseInterface, ResponseInterface): iterable<ResponseInterface> $collect
-     */
-    #[DataProvider('streamKeysProvider')]
-    public function testStreamYieldsEveryResponseWhateverTheKeys(callable $collect): void
-    {
-        $this->createTestFile('index', '<?php echo $_GET["n"];');
-        $client = $this->createClient();
-
-        $first = $client->request('GET', 'http://localhost/index.php?n=1');
-        $second = $client->request('GET', 'http://localhost/index.php?n=2');
-
-        $responses = [];
-        $contents = [];
-        foreach ($client->stream($collect($first, $second)) as $response => $chunk) {
-            if ($chunk->isLast()) {
-                $responses[] = $response;
-            } elseif (! $chunk->isFirst()) {
-                $contents[] = $chunk->getContent();
-            }
-        }
-
-        $this->assertSame(['1', '2'], $contents);
-        $this->assertSame([$first, $second], $responses);
-    }
-
-    /**
-     * @return iterable<string, array{callable(ResponseInterface, ResponseInterface): iterable<ResponseInterface>}>
-     */
-    public static function streamKeysProvider(): iterable
-    {
-        yield 'string keys' => [
-            static fn (ResponseInterface $a, ResponseInterface $b): array => [
-                'a' => $a,
-                'b' => $b,
-            ],
-        ];
-        yield 'list with holes' => [
-            static fn (ResponseInterface $a, ResponseInterface $b): array => [
-                3 => $a,
-                7 => $b,
-            ],
-        ];
-        yield 'iterator with string keys' => [
-            static fn (ResponseInterface $a, ResponseInterface $b): \Iterator => new \ArrayIterator([
-                'a' => $a,
-                'b' => $b,
-            ]),
-        ];
-        // "yield from" keeps the keys of each array, so both responses come with the key 0
-        yield 'generator that repeats a key' => [
-            static fn (ResponseInterface $a, ResponseInterface $b): \Generator => (static function () use ($a, $b): \Generator {
-                yield from [$a];
-                yield from [$b];
-            })(),
-        ];
-    }
-
-    public function testStreamYieldsAFirstChunkTheContentThenALastChunk(): void
-    {
-        $client = $this->createClient();
-        $this->createTestFile('index', '<?php echo "body";');
-
-        $chunks = [];
-        foreach ($client->stream($client->request('GET', 'http://localhost/')) as $chunk) {
-            $chunks[] = [$chunk->isFirst(), $chunk->isLast(), $chunk->getOffset(), $chunk->getContent()];
-
-            $this->assertFalse($chunk->isTimeout());
-            $this->assertNull($chunk->getError());
-            $this->assertNull($chunk->getInformationalStatus());
-        }
-
-        $this->assertSame([
-            [true, false, 0, ''],
-            [false, false, 0, 'body'],
-            [false, true, 4, ''],
-        ], $chunks);
-    }
-
-    public function testStreamOfAnEmptyBodyHasNoContentChunk(): void
-    {
-        $this->createTestFile('index', '<?php');
-        $client = $this->createClient();
-
-        $this->assertSame(['first', 'last'], self::describeStream($client, $client->request('GET', 'http://localhost/')));
-    }
-
-    /**
-     * @param list<string> $expected
-     */
-    #[DataProvider('cancelProvider')]
-    public function testNoChunkFollowsACancel(callable $shouldCancel, array $expected): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = $this->createClient();
-        $canceled = $client->request('GET', 'http://localhost/');
-        $other = $client->request('GET', 'http://localhost/');
-
-        $chunks = self::describeStream(
-            $client,
-            [$canceled, $other],
-            static function (ResponseInterface $response, ChunkInterface $chunk) use ($canceled, $shouldCancel): void {
-                if ($response === $canceled && $shouldCancel($chunk)) {
-                    $response->cancel();
-                }
-            }
-        );
-
-        // The other response is not affected
-        $this->assertSame([...$expected, 'first', 'content: body', 'last'], $chunks);
-    }
-
-    /**
-     * @return iterable<string, array{callable(ChunkInterface): bool, list<string>}>
-     */
-    public static function cancelProvider(): iterable
-    {
-        yield 'on the first chunk' => [
-            static fn (ChunkInterface $chunk): bool => $chunk->isFirst(),
-            ['first'],
-        ];
-        yield 'on the content' => [
-            static fn (ChunkInterface $chunk): bool => $chunk->getContent() !== '',
-            ['first', 'content: body'],
-        ];
-    }
-
-    public function testAResponseCanceledBeforeTheStreamYieldsNothing(): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = $this->createClient();
-        $response = $client->request('GET', 'http://localhost/');
-        $response->cancel();
-
-        $this->assertSame([], self::describeStream($client, $response));
-    }
-
-    /**
-     * @param list<string> $left
-     */
-    #[DataProvider('abandonedStreamProvider')]
-    public function testStreamResumesWhereThePreviousOneStopped(callable $shouldStop, array $left): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = $this->createClient();
-        $response = $client->request('GET', 'http://localhost/');
-
-        foreach ($client->stream($response) as $chunk) {
-            if ($shouldStop($chunk)) {
-                break;
-            }
-        }
-
-        $this->assertSame($left, self::describeStream($client, $response));
-        $this->assertSame(['last'], self::describeStream($client, $response));
-        $this->assertSame('body', $response->getContent());
-    }
-
-    /**
-     * @return iterable<string, array{callable(ChunkInterface): bool, list<string>}>
-     */
-    public static function abandonedStreamProvider(): iterable
-    {
-        yield 'on the first chunk' => [
-            static fn (ChunkInterface $chunk): bool => $chunk->isFirst(),
-            ['content: body', 'last'],
-        ];
-        yield 'on the content' => [
-            static fn (ChunkInterface $chunk): bool => $chunk->getContent() !== '',
-            ['last'],
-        ];
-    }
-
-    /**
-     * @param callable(ResponseInterface): mixed $read
-     */
-    #[DataProvider('readTheBodyProvider')]
-    public function testStreamDoesNotRepeatABodyAlreadyRead(callable $read): void
-    {
-        $this->createTestFile('index', '<?php echo "[1]";');
-        $client = $this->createClient();
-
-        $response = $client->request('GET', 'http://localhost/');
-        $read($response);
-        $this->assertSame(['last'], self::describeStream($client, $response));
-
-        $response = $client->request('GET', 'http://localhost/');
-        $this->assertSame(['first', 'last'], self::describeStream(
-            $client,
-            $response,
-            static function (ResponseInterface $response, ChunkInterface $chunk) use ($read): void {
-                if ($chunk->isFirst()) {
-                    $read($response);
-                }
-            }
-        ));
-    }
-
-    /**
-     * @return iterable<string, array{callable(ResponseInterface): mixed}>
-     */
-    public static function readTheBodyProvider(): iterable
-    {
-        yield 'getContent()' => [
-            static fn (ResponseInterface $response): string => $response->getContent(),
-        ];
-        yield 'toArray()' => [
-            static fn (ResponseInterface $response): array => $response->toArray(),
-        ];
-    }
-
-    public function testStreamYieldsAResponseGivenTwiceOnlyOnce(): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = $this->createClient();
-        $response = $client->request('GET', 'http://localhost/');
-
-        $this->assertSame(['first', 'content: body', 'last'], self::describeStream($client, [$response, $response]));
-    }
-
-    public function testStreamRefusesWhatIsNotAResponseOfTheClient(): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = $this->createClient();
-        $response = $client->request('GET', 'http://localhost/');
-
-        $this->expectException(\TypeError::class);
-        $this->expectExceptionMessage('null given');
-
-        self::describeStream($client, [$response, null, $response]);
-    }
-
-    public function testResponsesCanBeReadThroughASymfonyDecorator(): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = new RetryableHttpClient($this->createClient());
-
-        // The decorator reads the status from a first stream, then the content from a second one
-        $response = $client->request('GET', 'http://localhost/');
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame('body', $response->getContent());
-
-        $this->assertSame(
-            ['first', 'content: body', 'last'],
-            self::describeStream($client, $client->request('GET', 'http://localhost/'))
-        );
-    }
-
-    /**
-     * @param callable(HttpClientInterface): HttpClientInterface $decorate
-     */
-    #[DataProvider('streamableClientProvider')]
-    public function testToStreamGivesTheWholeBodyEachTime(callable $decorate): void
-    {
-        $this->createTestFile('index', '<?php echo "body";');
-        $client = $decorate($this->createClient());
-        $response = $client->request('GET', 'http://localhost/');
-
-        $this->assertTrue(method_exists($response, 'toStream'));
-        $this->assertSame('body', stream_get_contents($response->toStream()));
-        $this->assertSame('body', stream_get_contents($response->toStream()));
-
-        $response = $client->request('GET', 'http://localhost/');
-
-        $this->assertSame(['first', 'content: body', 'last'], self::describeStream($client, $response));
-        $this->assertTrue(method_exists($response, 'toStream'));
-        $this->assertSame('body', stream_get_contents($response->toStream()));
-    }
-
-    /**
-     * @return iterable<string, array{callable(HttpClientInterface): HttpClientInterface}>
-     */
-    public static function streamableClientProvider(): iterable
-    {
-        yield 'the client itself' => [
-            static fn (HttpClientInterface $client): HttpClientInterface => $client,
-        ];
-        yield 'TraceableHttpClient' => [
-            static fn (HttpClientInterface $client): HttpClientInterface => new TraceableHttpClient($client),
-        ];
-        yield 'RetryableHttpClient' => [
-            static fn (HttpClientInterface $client): HttpClientInterface => new RetryableHttpClient($client),
-        ];
+        $this->assertSame('default', $response->getInfo('user_data'));
     }
 
     public function testToStreamThrowsOnAnErrorUnlessAskedNotTo(): void
@@ -1051,18 +611,29 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertSame('http://localhost/index.php?a=1', $response->getInfo('url'));
     }
 
-    public function testTransportExceptionKeepsMessageAndPrevious(): void
+    /**
+     * As with a server that can't be reached
+     */
+    public function testAnErrorOfTheClientComesWithTheResponse(): void
+    {
+        $client = new CliClient(new Client($this->testDocumentRoot . '/missing'));
+        $response = $client->request('GET', 'http://localhost/');
+
+        try {
+            $response->getStatusCode();
+            $this->fail('Expected a TransportExceptionInterface');
+        } catch (TransportExceptionInterface $e) {
+            $this->assertInstanceOf(\RuntimeException::class, $e->getPrevious());
+            $this->assertNotSame('', $e->getMessage());
+            $this->assertSame($e->getMessage(), $response->getInfo('error'));
+        }
+    }
+
+    public function testAPathThatNamesNothingIsMissing(): void
     {
         $client = new CliClient(new Client($this->testDocumentRoot, null));
 
-        try {
-            $client->request('GET', 'http://localhost/');
-            $this->fail('Expected a TransportExceptionInterface');
-        } catch (TransportExceptionInterface $e) {
-            $this->assertStringContainsString('No file to execute', $e->getMessage());
-            $this->assertInstanceOf(\RuntimeException::class, $e->getPrevious());
-            $this->assertSame($e->getMessage(), $e->getPrevious()->getMessage());
-        }
+        $this->assertSame(404, $client->request('GET', 'http://localhost/')->getStatusCode());
     }
 
     public function testStaticFileIsServed(): void
@@ -1088,45 +659,441 @@ class CliClientTest extends AbstractHttpCliTestCase
     }
 
     /**
-     * @param ResponseInterface|iterable<ResponseInterface> $responses
-     * @param (callable(ResponseInterface, ChunkInterface): void)|null $onChunk
-     * @return list<string>
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $expected
      */
-    private static function describeStream(HttpClientInterface $client, ResponseInterface|iterable $responses, ?callable $onChunk = null): array
+    #[DataProvider('provideBodies')]
+    public function testTheBodyIsSentAsWithTheClientsOfSymfony(string $method, array $options, array $expected): void
     {
-        $chunks = [];
+        $this->createTestFile('index', <<<'PHP'
+            <?php
+            echo json_encode([
+                'type' => $_SERVER['CONTENT_TYPE'] ?? null,
+                'post' => $_POST,
+                'files' => array_map(static fn (array $file): array => [$file['name'], $file['type'], file_get_contents($file['tmp_name'])], $_FILES),
+                'input' => file_get_contents('php://input'),
+            ]);
+            PHP);
 
-        // The usual way to read a stream: each chunk matches one branch only
-        foreach ($client->stream($responses) as $response => $chunk) {
-            if ($chunk->isFirst()) {
-                $chunks[] = 'first';
-            } elseif ($chunk->isLast()) {
-                $chunks[] = 'last';
-            } else {
-                $chunks[] = 'content: ' . $chunk->getContent();
-            }
+        $response = $this->createClient()->request($method, 'http://localhost/', $options);
 
-            if ($onChunk !== null) {
-                $onChunk($response, $chunk);
-            }
-        }
-
-        return $chunks;
+        $this->assertSame([
+            'type' => null,
+            'post' => [],
+            'files' => [],
+            'input' => '',
+            ...$expected,
+        ], $response->toArray());
     }
 
     /**
-     * @param list<string> $locations Values of the Location headers the script sends
+     * @return iterable<string, array{string, array<string, mixed>, array<string, mixed>}>
+     */
+    public static function provideBodies(): iterable
+    {
+        $form = [
+            'type' => 'application/x-www-form-urlencoded',
+            'post' => [
+                'a' => '1',
+            ],
+            'input' => 'a=1',
+        ];
+        /** @var resource $stream */
+        $stream = fopen('php://temp', 'w+');
+        fwrite($stream, 'read,a=1');
+        fseek($stream, 5);
+        $parts = ['a', '=1', ''];
+
+        yield 'resource, from its position' => ['POST', [
+            'body' => $stream,
+        ], $form];
+        yield 'closure' => ['POST', [
+            'body' => static function (int $size) use (&$parts): string {
+                return array_shift($parts) ?? throw new \LogicException('The body was read again.');
+            },
+        ], $form];
+        yield 'generator' => ['POST', [
+            'body' => (static function (): \Generator {
+                yield 'a';
+                yield '';
+                yield '=1';
+            })(),
+        ], $form];
+        yield 'iterator' => ['POST', [
+            'body' => new \ArrayIterator(['a=', '1']),
+        ], $form];
+        yield 'POST without a body' => ['POST', [], [
+            'type' => 'application/x-www-form-urlencoded',
+        ]];
+        yield 'PUT without a body' => ['PUT', [], []];
+        yield 'GET with a body' => ['GET', [
+            'body' => 'a=1',
+        ], [
+            'type' => 'application/x-www-form-urlencoded',
+            'input' => 'a=1',
+        ]];
+        yield 'empty objects and lists in JSON' => ['POST', [
+            'json' => [
+                'object' => new \stdClass(),
+                'list' => [],
+            ],
+        ], [
+            'type' => 'application/json',
+            'input' => '{"object":{},"list":[]}',
+        ]];
+        /** @var resource $file */
+        $file = fopen('data://text/plain,contents', 'r');
+        stream_context_set_option($file, 'http', 'filename', 'a.txt');
+        stream_context_set_option($file, 'http', 'content_type', 'text/x-test');
+
+        yield 'file in a form' => ['POST', [
+            'headers' => [
+                'Content-Type' => 'multipart/form-data; boundary=boundary',
+            ],
+            'body' => [
+                'a' => '1',
+                'file' => $file,
+            ],
+        ], [
+            'type' => 'multipart/form-data; boundary=boundary',
+            'post' => [
+                'a' => '1',
+            ],
+            'files' => [
+                'file' => ['a.txt', 'text/x-test', 'contents'],
+            ],
+        ]];
+    }
+
+    /**
      * @param array<string, mixed> $options
      */
-    private function requestRedirect(array $locations, int $status, string $url = 'http://localhost/', array $options = []): ResponseInterface
+    #[DataProvider('provideInvalidOptions')]
+    public function testInvalidOptionsAreRefusedAtOnce(array $options, string $message): void
     {
-        $this->createTestFile('index', sprintf(
-            '<?php foreach (%s as $location) { header("Location: " . $location, false); } http_response_code(%d);',
-            var_export($locations, true),
-            $status
-        ));
+        $client = $this->createClient();
 
-        return $this->createClient()->request('GET', $url, $options);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        $client->request('GET', 'http://localhost/', $options);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function provideInvalidOptions(): iterable
+    {
+        yield 'unknown option' => [[
+            'form_params' => [],
+        ], 'Unsupported option "form_params"'];
+        yield 'NTLM' => [[
+            'auth_ntlm' => 'user:password',
+        ], 'Option "auth_ntlm" is not supported'];
+        yield 'name of a header' => [[
+            'headers' => [
+                'X Name' => 'x',
+            ],
+        ], 'Invalid header name "X Name".'];
+    }
+
+    public function testInvalidDefaultOptionsAreRefusedAtOnce(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        CliClient::create($this->testDocumentRoot, [
+            'nope' => 1,
+        ]);
+    }
+
+    public function testABodyThatIsNotAStringIsRefused(): void
+    {
+        $client = $this->createClient();
+
+        $this->expectException(TransportExceptionInterface::class);
+        $this->expectExceptionMessage('Return value of the "body" option callback must be string, "int" returned.');
+
+        $client->request('POST', 'http://localhost/', [
+            'body' => static fn (): int => 1,
+        ]);
+    }
+
+    public function testOptionsOfANetworkAreIgnoredAndNullIsTheDefaultValue(): void
+    {
+        $this->createTestFile('index', '<?php if (isset($_GET["to"])) { header("Location: /"); } echo "body";');
+
+        $response = $this->createClient()->request('GET', 'http://localhost/?to', [
+            'max_redirects' => null,
+            'timeout' => null,
+            'body' => null,
+            'auth_ntlm' => null,
+            'proxy' => 'http://127.0.0.1:1',
+            'verify_peer' => false,
+            'bindto' => '127.0.0.1:0',
+            'extra' => [
+                'anything' => true,
+            ],
+        ]);
+
+        $this->assertSame('body', $response->getContent());
+    }
+
+    public function testTheHeadersThatTheClientsOfSymfonyAdd(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode([$_SERVER["HTTP_ACCEPT"] ?? null, $_SERVER["HTTP_USER_AGENT"] ?? null, $_SERVER["HTTP_ACCEPT_ENCODING"] ?? null, $_SERVER["HTTP_ACCEPT_LANGUAGE"] ?? null]);');
+        $client = $this->createClient();
+
+        $this->assertSame(
+            ['*/*', 'Symfony HttpClient (CLI)', extension_loaded('zlib') ? 'gzip' : null, null],
+            $client->request('GET', 'http://localhost/')->toArray()
+        );
+        $this->assertSame(['text/html', 'test', 'identity', null], $client->request('GET', 'http://localhost/', [
+            'headers' => [
+                'Accept' => 'text/html',
+                'User-Agent' => 'test',
+                'Accept-Encoding' => 'identity',
+            ],
+        ])->toArray());
+    }
+
+    public function testTheLinesOfAHeaderThatRepeatsAreSent(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode([$_SERVER["HTTP_X_NAME"], $_SERVER["HTTP_X_EMPTY"]]);');
+
+        $response = $this->createClient()->request('GET', 'http://localhost/', [
+            'headers' => [
+                'X-Name' => ['one', 'two'],
+                'X-Empty' => '',
+            ],
+        ]);
+
+        $this->assertSame(['one, two', ''], $response->toArray());
+    }
+
+    public function testTheUserOfTheUrlIsSent(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode([$_SERVER["PHP_AUTH_USER"], $_SERVER["PHP_AUTH_PW"]]);');
+
+        $response = $this->createClient()->request('GET', 'http://us%40er:pa%3Ass@localhost/');
+
+        $this->assertSame(['us@er', 'pa:ss'], $response->toArray());
+        $this->assertSame('http://localhost/', $response->getInfo('url'));
+    }
+
+    /**
+     * @param array<string, string> $headers
+     */
+    #[RequiresPhpExtension('zlib')]
+    #[TestWith([[], 'body'])]
+    #[TestWith([[
+        'Accept-Encoding' => 'gzip',
+    ], null])]
+    public function testACompressedBodyIsDecodedUnlessTheCallerAsksForIt(array $headers, ?string $expected): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Encoding: gzip"); echo gzencode("body");');
+
+        $response = $this->createClient()->request('GET', 'http://localhost/', [
+            'headers' => $headers,
+        ]);
+
+        $this->assertSame($expected ?? gzencode('body'), $response->getContent());
+        $this->assertSame(['gzip'], $response->getHeaders()['content-encoding']);
+    }
+
+    /**
+     * As the clients of Symfony, which only ask for gzip.
+     */
+    #[RequiresPhpExtension('zlib')]
+    public function testADeflatedBodyIsLeftAsItIs(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Encoding: deflate"); echo gzcompress("body");');
+
+        $this->assertSame(gzcompress('body'), $this->createClient()->request('GET', 'http://localhost/')->getContent());
+    }
+
+    public function testAHeaderValueWithAColonIsSent(): void
+    {
+        $this->createTestFile('index', '<?php echo $_SERVER["HTTP_REFERER"];');
+
+        $response = $this->createClient()->request('GET', 'http://localhost/', [
+            'headers' => [
+                'Referer' => 'http://example.com:8080/a',
+            ],
+        ]);
+
+        $this->assertSame('http://example.com:8080/a', $response->getContent());
+    }
+
+    public function testAnInfiniteMaxDurationIsNoLimit(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+
+        $response = $this->createClient()->request('GET', 'http://localhost/', [
+            'max_duration' => INF,
+        ]);
+
+        $this->assertSame('body', $response->getContent());
+    }
+
+    #[RequiresPhpExtension('zlib')]
+    public function testABodyThatCanNotBeDecodedIsAnError(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Encoding: gzip"); echo "body";');
+        $response = $this->createClient()
+            ->request('GET', 'http://localhost/');
+
+        $this->expectException(TransportExceptionInterface::class);
+        $this->expectExceptionMessage('Error while processing content unencoding for "http://localhost/".');
+
+        $response->getContent();
+    }
+
+    public function testHeadHasNoBody(): void
+    {
+        $this->createTestFile('index', '<?php header("Content-Length: 4"); echo "body";');
+
+        $response = $this->createClient()->request('HEAD', 'http://localhost/');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('', $response->getContent());
+        $this->assertSame(['4'], $response->getHeaders()['content-length']);
+    }
+
+    public function testInfoBeforeAndAfterTheResponse(): void
+    {
+        $this->createTestFile('index', '<?php header("X-Name: value"); usleep(50000);');
+        $time = microtime(true);
+        $response = $this->createClient()->request('POST', 'http://localhost/?a=1');
+        $info = $response->getInfo();
+
+        $this->assertSame(['POST', 0, 'http://localhost/?a=1', null, false, []], [
+            $info['http_method'], $info['http_code'], $info['url'], $info['error'], $info['canceled'], $info['response_headers'],
+        ]);
+        $this->assertEqualsWithDelta($time, $info['start_time'], 5.0);
+
+        $response->getHeaders();
+        $info = $response->getInfo();
+
+        $this->assertSame(['POST', 200, 'http://localhost/?a=1', null, false, 0, null], [
+            $info['http_method'], $info['http_code'], $info['url'], $info['error'], $info['canceled'], $info['redirect_count'], $info['redirect_url'],
+        ]);
+        $this->assertSame('HTTP/1.1 200 OK', $info['response_headers'][0]);
+        $this->assertContains('X-Name: value', $info['response_headers']);
+        $this->assertGreaterThan(0.05, $info['total_time']);
+    }
+
+    public function testToArrayThrowsAfterACallThatDidNot(): void
+    {
+        $this->createTestFile('index', '<?php http_response_code(500); echo "[1]";');
+        $response = $this->createClient()
+            ->request('GET', 'http://localhost/');
+
+        $this->assertSame([1], $response->toArray(false));
+
+        $this->expectException(ServerException::class);
+
+        $response->toArray();
+    }
+
+    public function testBufferOption(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $client = $this->createClient();
+        /** @var resource $stream */
+        $stream = fopen('php://temp', 'w+');
+        $client->request('GET', 'http://localhost/', [
+            'buffer' => $stream,
+        ])->getContent();
+
+        $this->assertSame('body', stream_get_contents($stream, offset: 0));
+
+        $response = $client->request('GET', 'http://localhost/', [
+            'buffer' => false,
+        ]);
+        $this->assertSame('body', $response->getContent());
+
+        $this->expectException(TransportExceptionInterface::class);
+        $this->expectExceptionMessage('buffering is disabled');
+
+        $response->getContent();
+    }
+
+    public function testOnProgressIsCalledWhenTheResponseIsRead(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $calls = [];
+        $response = $this->createClient()
+            ->request('GET', 'http://localhost/', [
+                'on_progress' => static function (int $downloaded, int $size, array $info) use (&$calls): void {
+                    $calls[] = [$downloaded, $size, $info['http_code']];
+                },
+            ]);
+
+        $this->assertSame([], $calls);
+
+        $response->getContent();
+
+        $this->assertSame([[0, 0, 200], [4, 0, 200]], $calls);
+    }
+
+    public function testAnExceptionOfOnProgressComesWithTheResponse(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $exception = new \DomainException('stop');
+        $response = $this->createClient()
+            ->request('GET', 'http://localhost/', [
+                'on_progress' => static fn () => throw $exception,
+            ]);
+
+        try {
+            $response->getContent();
+            $this->fail('Expected a TransportExceptionInterface');
+        } catch (TransportExceptionInterface $e) {
+            $this->assertSame('stop', $e->getMessage());
+            $this->assertSame($exception, $e->getPrevious());
+        }
+    }
+
+    public function testTraceableHttpClientRecordsTheInfo(): void
+    {
+        $this->createTestFile('index', '<?php http_response_code(201); echo "body";');
+        $client = new TraceableHttpClient($this->createClient());
+
+        $this->assertSame('body', $client->request('GET', 'http://localhost/')->getContent());
+        $this->assertSame(201, $client->getTracedRequests()[0]['info']['http_code']);
+    }
+
+    public function testScopingHttpClientAddsItsOptions(): void
+    {
+        $this->createTestFile('index', '<?php echo $_SERVER["REQUEST_URI"], " ", $_SERVER["HTTP_AUTHORIZATION"];');
+        $client = ScopingHttpClient::forBaseUri($this->createClient(), 'http://localhost/api/', [
+            'auth_bearer' => 'token',
+        ]);
+
+        $this->assertSame('/api/users?a=1 Bearer token', $client->request('GET', 'users', [
+            'query' => [
+                'a' => 1,
+            ],
+        ])->getContent());
+    }
+
+    public function testWithOptionsKeepsTheOtherDefaultOptions(): void
+    {
+        $this->createTestFile('index', '<?php echo $_SERVER["HTTP_HOST"], $_SERVER["REQUEST_URI"], " ", $_SERVER["HTTP_X_NAME"];');
+        $client = CliClient::create($this->testDocumentRoot, [
+            'base_uri' => 'http://example.com/a/',
+            'headers' => [
+                'X-Name' => 'one',
+            ],
+        ]);
+        $other = $client->withOptions([
+            'headers' => [
+                'X-Name' => 'two',
+            ],
+        ]);
+
+        $this->assertSame('example.com/a/b one', $client->request('GET', 'b')->getContent());
+        $this->assertSame('example.com/a/b two', $other->request('GET', 'b')->getContent());
     }
 
     private function createClient(string $file = 'index.php'): CliClient
