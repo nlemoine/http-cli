@@ -22,6 +22,8 @@ final readonly class TransferOptions
      *                                           session to PHP, which keeps it for the next requests in its own files.
      * @param Closure(int, list<string>): void|null $onHeaders Gets the status and the header lines when they arrive
      * @param Closure(string): void|null $onBody Gets each part of the body when it arrives. The response has no content then.
+     *                                           PHP gives up a large response, and the request fails, when a callback takes
+     *                                           more than ten seconds.
      */
     public function __construct(
         public float $timeout = self::DEFAULT_TIMEOUT,

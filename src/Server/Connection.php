@@ -237,6 +237,8 @@ final class Connection
             }
         } finally {
             $this->isInCallback = false;
+            // Nothing was read during the callback: it is not known yet whether PHP was silent
+            $this->lastActivityTime = self::getTime();
         }
     }
 

@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests\Runtime;
 
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Process\Process;
 
 /**
@@ -195,6 +196,43 @@ final class RouterTest extends AbstractHttpCliTestCase
 
         $this->assertSame([200, 'end'], $this->request($this->start(), '/' . self::SECRET . '/'));
         $this->assertSame(0, $this->process?->wait());
+    }
+
+    /**
+     * PHP does the same when nobody reads the response for too long, and its log says nothing of it.
+     */
+    #[TestWith(['send();'])]
+    #[TestWith(['register_shutdown_function("send");'])]
+    #[TestWith(['register_shutdown_function("send"); exit;'])]
+    public function testTellsWhenPhpGivesUpTheResponse(string $code): void
+    {
+        $this->createTestFile('index', '<?php function send() { while (true) { echo str_repeat("a", 65536); } } ' . $code);
+        $port = $this->start();
+        $socket = stream_socket_client('tcp://127.0.0.1:' . $port);
+        $this->assertIsResource($socket);
+        fwrite($socket, 'GET /' . self::SECRET . "/ HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        $this->assertSame('H', fread($socket, 1));
+        $this->assertFileDoesNotExist($this->tempDir . '/aborted');
+
+        fclose($socket);
+
+        for ($i = 0; $i < 500 && ! is_file($this->tempDir . '/aborted'); $i++) {
+            usleep(10000);
+            clearstatcache();
+        }
+        $this->assertFileExists($this->tempDir . '/aborted');
+    }
+
+    public function testSaysNothingOfACompleteResponse(): void
+    {
+        $this->createTestFile('index', '<?php register_shutdown_function(static function () { echo str_repeat("a", 100000); });');
+        $port = $this->start();
+
+        [$statusCode, $body] = $this->request($port, '/' . self::SECRET . '/');
+        $this->process?->stop(1);
+
+        $this->assertSame([200, 100000], [$statusCode, strlen($body)]);
+        $this->assertFileDoesNotExist($this->tempDir . '/aborted');
     }
 
     /**

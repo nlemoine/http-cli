@@ -12,6 +12,7 @@ use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Server\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -327,6 +328,25 @@ final class ConnectionTest extends TestCase
         $connection->receive("HTTP/1.1 200 OK\r\n\r\nabc");
 
         $this->assertSame(['headers'], $calls);
+    }
+
+    /**
+     * Something may have arrived meanwhile.
+     */
+    #[TestWith(['onHeaders'])]
+    #[TestWith(['onBody'])]
+    public function testTheTimeOfACallbackIsNotASilence(string $name): void
+    {
+        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(...[
+            'idleTimeout' => 0.1,
+            $name => static function (): void {
+                usleep(200_000);
+            },
+        ]));
+
+        $connection->receive("HTTP/1.1 200 OK\r\n\r\nabc");
+
+        $this->assertLessThan(0.1, $connection->getIdleTime());
     }
 
     public function testTheEndIsAnActivity(): void
