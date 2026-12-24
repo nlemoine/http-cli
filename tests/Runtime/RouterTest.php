@@ -120,6 +120,7 @@ final class RouterTest extends AbstractHttpCliTestCase
                 'secret' => str_contains(serialize($values), '0123456789abcdef'),
                 'file' => file_exists(get_cfg_var('n5s_http_cli.context')),
                 'directory' => getcwd() === __DIR__,
+                'wrappers' => preg_grep('/n5s/', stream_get_wrappers()),
             ]);
             PHP);
 
@@ -135,6 +136,7 @@ final class RouterTest extends AbstractHttpCliTestCase
             'secret' => false,
             'file' => false,
             'directory' => true,
+            'wrappers' => [],
         ], json_decode($content, true));
     }
 
@@ -204,10 +206,16 @@ final class RouterTest extends AbstractHttpCliTestCase
     #[TestWith(['send();'])]
     #[TestWith(['register_shutdown_function("send");'])]
     #[TestWith(['register_shutdown_function("send"); exit;'])]
+    #[TestWith(['waitForTheEndOfTheConnection(); ob_start(); echo str_repeat("a", 20000000);'])]
+    #[TestWith(['waitForTheEndOfTheConnection(); ob_start(static fn (string $output): string => $output); echo str_repeat("a", 20000000); exit;'])]
     public function testTellsWhenPhpGivesUpTheResponse(string $code): void
     {
-        $this->createTestFile('index', '<?php function send() { while (true) { echo str_repeat("a", 65536); } } ' . $code);
-        $port = $this->start();
+        // PHP sees the end of a connection when it sends something for the second time. Windows takes a buffer of any
+        // size at once, so the last one can not be the first.
+        $functions = 'function send() { while (true) { echo str_repeat("a", 65536); } }'
+            . 'function waitForTheEndOfTheConnection() { echo "a"; flush(); while (! is_file(dirname(__DIR__) . "/closed")) { usleep(10000); } echo "a"; flush(); usleep(300000); }';
+        $this->createTestFile('index', '<?php ' . $functions . $code);
+        $port = $this->start(['-d', 'output_buffering=0']);
         $socket = stream_socket_client('tcp://127.0.0.1:' . $port);
         $this->assertIsResource($socket);
         fwrite($socket, 'GET /' . self::SECRET . "/ HTTP/1.1\r\nHost: localhost\r\n\r\n");
@@ -215,6 +223,7 @@ final class RouterTest extends AbstractHttpCliTestCase
         $this->assertFileDoesNotExist($this->tempDir . '/aborted');
 
         fclose($socket);
+        touch($this->tempDir . '/closed');
 
         for ($i = 0; $i < 500 && ! is_file($this->tempDir . '/aborted'); $i++) {
             usleep(10000);
