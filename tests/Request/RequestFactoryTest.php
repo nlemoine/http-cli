@@ -18,9 +18,9 @@ use stdClass;
  */
 final class RequestFactoryTest extends TestCase
 {
-    private const FORM = ['Content-Type', 'application/x-www-form-urlencoded'];
+    private const array FORM = ['Content-Type', 'application/x-www-form-urlencoded'];
 
-    private const JSON = ['Content-Type', 'application/json'];
+    private const array JSON = ['Content-Type', 'application/json'];
 
     #[DataProvider('methodsProvider')]
     public function testNothingIsAddedToARequestWithoutOptions(string $method): void

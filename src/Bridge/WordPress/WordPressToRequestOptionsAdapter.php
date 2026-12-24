@@ -43,7 +43,7 @@ final class WordPressToRequestOptionsAdapter implements OptionsAdapterInterface
     /**
      * @var array<string, bool>
      */
-    private const SUPPORTED_OPTIONS = [
+    private const array SUPPORTED_OPTIONS = [
         'timeout' => true,
         'connect_timeout' => false, // No network connection, connect timeout not applicable
         'useragent' => true,

@@ -13,7 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class ClientWorkingDirectoryTest extends AbstractHttpCliTestCase
 {
-    private const PRINT_DIRECTORY = '<?php echo getcwd();';
+    private const string PRINT_DIRECTORY = '<?php echo getcwd();';
 
     private string $callerDirectory;
 

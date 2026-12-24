@@ -264,7 +264,7 @@ final class ClientResponseMetadataTest extends AbstractHttpCliTestCase
 
     public function testUncaughtExceptionDuringShutdownReturns500(): void
     {
-        // Since PHP 8.3 the exception handler of the client gets it, as in the script
+        // The exception handler of the client gets it, as in the script
         $this->createTestFile('late_exception', '<?php
             register_shutdown_function(function (): void { throw new Exception("boom"); });
             header("X-Kept: yes");

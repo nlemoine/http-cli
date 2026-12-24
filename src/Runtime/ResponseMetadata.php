@@ -13,7 +13,7 @@ namespace n5s\HttpCli\Runtime;
  */
 final class ResponseMetadata
 {
-    private const FATAL_ERRORS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
+    private const int FATAL_ERRORS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
 
     /**
      * @var array{type: int, message: string, file: string, line: int}|null

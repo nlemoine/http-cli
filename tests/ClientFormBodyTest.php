@@ -14,7 +14,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class ClientFormBodyTest extends AbstractHttpCliTestCase
 {
-    private const FORM = 'application/x-www-form-urlencoded';
+    private const string FORM = 'application/x-www-form-urlencoded';
 
     protected function setUp(): void
     {
