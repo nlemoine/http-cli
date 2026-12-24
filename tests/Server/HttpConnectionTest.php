@@ -12,6 +12,7 @@ use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Server\Connection;
+use n5s\HttpCli\Server\HttpConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -20,7 +21,7 @@ use RuntimeException;
 /**
  * The server is a socket of the test: what the request looks like when it leaves, and what becomes of the response.
  */
-final class ConnectionTest extends TestCase
+final class HttpConnectionTest extends TestCase
 {
     /**
      * @param list<string> $headers
@@ -30,7 +31,7 @@ final class ConnectionTest extends TestCase
     {
         $this->assertSame(
             implode("\r\n", [$requestLine, ...$headers, '', $body]),
-            $this->send(new Connection($request, 'secret', new TransferOptions()))
+            $this->send(new HttpConnection($request, 'secret', new TransferOptions()))
         );
     }
 
@@ -90,7 +91,7 @@ final class ConnectionTest extends TestCase
     #[DataProvider('provideHosts')]
     public function testDefaultHost(string $url, string $host): void
     {
-        $this->assertStringContainsString("\r\nHost: {$host}\r\n", $this->send(new Connection(new Request('GET', $url), 'secret', new TransferOptions())));
+        $this->assertStringContainsString("\r\nHost: {$host}\r\n", $this->send(new HttpConnection(new Request('GET', $url), 'secret', new TransferOptions())));
     }
 
     /**
@@ -111,7 +112,7 @@ final class ConnectionTest extends TestCase
     #[DataProvider('provideKnownMethods')]
     public function testSendsAMethodTheServerKnowsAsItIs(string $method): void
     {
-        $this->assertStringStartsWith($method . ' /secret/', $this->send(new Connection(new Request($method, '/'), 'secret', new TransferOptions())));
+        $this->assertStringStartsWith($method . ' /secret/', $this->send(new HttpConnection(new Request($method, '/'), 'secret', new TransferOptions())));
     }
 
     /**
@@ -132,11 +133,11 @@ final class ConnectionTest extends TestCase
         $body = self::createStream('0123456789');
         fseek($body, 4);
 
-        $sent = $this->send(new Connection(new Request('POST', '/', [], $body), 'secret', new TransferOptions()));
+        $sent = $this->send(new HttpConnection(new Request('POST', '/', [], $body), 'secret', new TransferOptions()));
 
         $this->assertStringEndsWith("\r\nContent-Length: 6\r\n\r\n456789", $sent);
         $this->assertSame(10, ftell($body));
-        $this->assertStringEndsWith("\r\nContent-Length: 0\r\n\r\n", $this->send(new Connection(new Request('POST', '/', [], $body), 'secret', new TransferOptions())));
+        $this->assertStringEndsWith("\r\nContent-Length: 0\r\n\r\n", $this->send(new HttpConnection(new Request('POST', '/', [], $body), 'secret', new TransferOptions())));
     }
 
     /**
@@ -147,7 +148,7 @@ final class ConnectionTest extends TestCase
         $body = self::createStream('abcd');
         stream_filter_append($body, 'convert.base64-encode', STREAM_FILTER_READ);
 
-        $this->assertStringEndsWith("\r\nContent-Length: 8\r\n\r\nYWJjZA==", $this->send(new Connection(new Request('POST', '/', [], $body), 'secret', new TransferOptions())));
+        $this->assertStringEndsWith("\r\nContent-Length: 8\r\n\r\nYWJjZA==", $this->send(new HttpConnection(new Request('POST', '/', [], $body), 'secret', new TransferOptions())));
     }
 
     public function testSendsALargeBodyWithoutLosingAByte(): void
@@ -158,7 +159,7 @@ final class ConnectionTest extends TestCase
         }
 
         foreach ([$data, self::createStream($data)] as $body) {
-            $sent = $this->send(new Connection(new Request('PUT', '/', [], $body), 'secret', new TransferOptions()));
+            $sent = $this->send(new HttpConnection(new Request('PUT', '/', [], $body), 'secret', new TransferOptions()));
 
             $this->assertSame(md5($data), md5(explode("\r\n\r\n", $sent, 2)[1]));
         }
@@ -166,7 +167,7 @@ final class ConnectionTest extends TestCase
 
     public function testStopsSendingToAServerThatDoesNotReadEverything(): void
     {
-        [$connection, $peer] = $this->open(new Connection(new Request('PUT', '/', [], str_repeat('a', 20 * 1024 * 1024)), 'secret', new TransferOptions()));
+        [$connection, $peer] = $this->open(new HttpConnection(new Request('PUT', '/', [], str_repeat('a', 20 * 1024 * 1024)), 'secret', new TransferOptions()));
 
         $this->assertTrue($connection->isSending());
         $connection->write();
@@ -186,17 +187,17 @@ final class ConnectionTest extends TestCase
         $head = "GET /secret/ HTTP/1.1\r\nHost: localhost\r\nX-A: \r\n\r\n";
         $longest = str_repeat('a', 80 * 1024 - strlen($head));
 
-        $this->assertSame(80 * 1024, strlen($this->send(new Connection(new Request('GET', '/', [['X-A', $longest]]), 'secret', new TransferOptions()))));
+        $this->assertSame(80 * 1024, strlen($this->send(new HttpConnection(new Request('GET', '/', [['X-A', $longest]]), 'secret', new TransferOptions()))));
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('The request line and the headers must not be longer than 81920 bytes, 81921 given.');
 
-        new Connection(new Request('GET', '/', [['X-A', $longest . 'a']]), 'secret', new TransferOptions());
+        new HttpConnection(new Request('GET', '/', [['X-A', $longest . 'a']]), 'secret', new TransferOptions());
     }
 
     public function testReadsTheResponse(): void
     {
-        [$connection, $peer] = $this->open(new Connection(new Request('GET', '/'), 'secret', new TransferOptions()));
+        [$connection, $peer] = $this->open(new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions()));
 
         fwrite($peer, "HTTP/1.1 201 Created\r\nConnection: close\r\nX-A: 1\r\n\r\nabc");
         fclose($peer);
@@ -218,7 +219,7 @@ final class ConnectionTest extends TestCase
 
     public function testKeepsEveryPartOfTheBody(): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions());
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions());
 
         $connection->receive("HTTP/1.1 200 OK\r\n\r\nabc");
         $connection->receive('def');
@@ -229,7 +230,7 @@ final class ConnectionTest extends TestCase
 
     public function testDoesNotWaitForASilentServer(): void
     {
-        [$connection, $peer] = $this->open(new Connection(new Request('GET', '/'), 'secret', new TransferOptions()));
+        [$connection, $peer] = $this->open(new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions()));
         $start = hrtime(true);
 
         $this->assertFalse(stream_get_meta_data($connection->getSocket())['blocked']);
@@ -253,7 +254,7 @@ final class ConnectionTest extends TestCase
                 $calls[] = $data;
             },
         );
-        $connection = new Connection(new Request('GET', '/'), 'secret', $options);
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', $options);
 
         $connection->receive("HTTP/1.1 200 All good\r\n");
         $this->assertSame([], $calls);
@@ -271,7 +272,7 @@ final class ConnectionTest extends TestCase
     public function testTheHeadersComeBeforeTheBodyOfTheSameRead(): void
     {
         $calls = [];
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(
             onHeaders: static function () use (&$calls): void {
                 $calls[] = 'headers';
             },
@@ -297,7 +298,7 @@ final class ConnectionTest extends TestCase
                 throw new RuntimeException('callback');
             }
         };
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(onHeaders: $callback, onBody: $callback));
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(onHeaders: $callback, onBody: $callback));
 
         $this->assertFalse($connection->isInCallback());
 
@@ -315,7 +316,7 @@ final class ConnectionTest extends TestCase
     {
         $calls = [];
         $connection = null;
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(
             onHeaders: static function () use (&$connection, &$calls): void {
                 self::assertInstanceOf(Connection::class, $connection);
                 $connection->close();
@@ -338,7 +339,7 @@ final class ConnectionTest extends TestCase
     #[TestWith(['onBody'])]
     public function testTheTimeOfACallbackIsNotASilence(string $name): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(...[
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(...[
             'idleTimeout' => 0.1,
             $name => static function (): void {
                 usleep(200_000);
@@ -352,7 +353,7 @@ final class ConnectionTest extends TestCase
 
     public function testTheEndIsAnActivity(): void
     {
-        [$connection, $peer] = $this->open(new Connection(new Request('GET', '/'), 'secret', new TransferOptions()));
+        [$connection, $peer] = $this->open(new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions()));
         usleep(300_000);
         fclose($peer);
         $this->waitForData($connection);
@@ -372,7 +373,7 @@ final class ConnectionTest extends TestCase
     #[DataProvider('provideGetters')]
     public function testGivesNoResponseBeforeTheEnd(callable $getter): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions());
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions());
         $connection->receive("HTTP/1.1 200 OK\r\n\r\nabc");
 
         $this->assertFalse($connection->isClosed());
@@ -389,7 +390,7 @@ final class ConnectionTest extends TestCase
     public function testAFailedRequestHasNoResponse(callable $getter): void
     {
         $exception = new RuntimeException('failed');
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions());
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions());
         $connection->receive("HTTP/1.1 200 OK\r\n\r\nabc");
         $connection->close('error output', exception: $exception);
 
@@ -424,7 +425,7 @@ final class ConnectionTest extends TestCase
 
     public function testRefusesAnIncompleteResponse(): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions());
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions());
         $connection->receive("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc");
         $connection->finish(isBodyOptional: true);
 
@@ -436,7 +437,7 @@ final class ConnectionTest extends TestCase
 
     public function testReachesTheTimeout(): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.3));
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.3));
         $connection->startTimer();
         $connection->checkTimeout();
         $connection->receive('HTTP');
@@ -454,7 +455,7 @@ final class ConnectionTest extends TestCase
 
     public function testReachesTheIdleTimeout(): void
     {
-        [$connection, $peer] = $this->open(new Connection(new Request('POST', '/', [], 'body'), 'secret', new TransferOptions(idleTimeout: 1.0)));
+        [$connection, $peer] = $this->open(new HttpConnection(new Request('POST', '/', [], 'body'), 'secret', new TransferOptions(idleTimeout: 1.0)));
 
         // The head. Without it, the time would count the end of open(): PHP needs half a second to close a socket that
         // listens on Windows.
@@ -483,7 +484,7 @@ final class ConnectionTest extends TestCase
 
     public function testTheIdleTimeoutDoesNotCountTheStartOfPhp(): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(idleTimeout: 0.01));
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(idleTimeout: 0.01));
         usleep(20_000);
 
         $connection->checkTimeout();
@@ -493,7 +494,7 @@ final class ConnectionTest extends TestCase
 
     public function testTheTimeoutDoesNotCountTheTimeBeforePhpIsStarted(): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.2));
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.2));
         usleep(300_000);
         $connection->checkTimeout();
         $this->assertNull($connection->getStartTime());
@@ -506,7 +507,7 @@ final class ConnectionTest extends TestCase
 
     public function testNoLimit(): void
     {
-        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.0));
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.0));
         $connection->startTimer();
         usleep(1000);
 
@@ -525,7 +526,7 @@ final class ConnectionTest extends TestCase
         $this->expectException(ConnectException::class);
         $this->expectExceptionMessage('Could not connect to PHP: ');
 
-        (new Connection(new Request('GET', '/'), 'secret', new TransferOptions()))->open($port);
+        (new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions()))->open($port);
     }
 
     private function send(Connection $connection): string

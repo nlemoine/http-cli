@@ -65,6 +65,16 @@ final readonly class Url
     }
 
     /**
+     * The Host header that an HTTP client sends for the URL.
+     */
+    public function getHostHeader(): string
+    {
+        $defaultPort = $this->scheme === 'https' ? 443 : 80;
+
+        return in_array($this->port, [null, $defaultPort], true) ? $this->host : $this->host . ':' . $this->port;
+    }
+
+    /**
      * The Authorization header that an HTTP client sends for the user and the password of a URL. Null without them.
      */
     public function getAuthorization(): ?string

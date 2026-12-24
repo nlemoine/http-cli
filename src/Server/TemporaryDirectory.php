@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace n5s\HttpCli\Server;
+
+use FilesystemIterator;
+use n5s\HttpCli\Exception\TransportException;
+use UnexpectedValueException;
+
+/**
+ * A directory that only the current user can read, with the files that PHP needs or makes.
+ *
+ * Not with symfony/filesystem, which would be one more dependency for this only.
+ *
+ * @internal
+ */
+final readonly class TemporaryDirectory
+{
+    public function __construct(
+        public string $path,
+    ) {
+    }
+
+    /**
+     * @return string Path of a file or a directory in this one
+     */
+    public function getPath(string $name): string
+    {
+        return $this->path . DIRECTORY_SEPARATOR . $name;
+    }
+
+    /**
+     * @throws TransportException
+     */
+    public function create(): void
+    {
+        if (! @mkdir($this->path, 0700)) {
+            throw new TransportException(sprintf('Could not create the directory "%s".', $this->path));
+        }
+    }
+
+    /**
+     * @throws TransportException
+     */
+    public function write(string $name, string $contents): void
+    {
+        $file = $this->getPath($name);
+
+        if (@file_put_contents($file, $contents) !== strlen($contents)) {
+            throw new TransportException(sprintf('Could not write the file "%s".', $file));
+        }
+    }
+
+    /**
+     * Remove it with everything it holds. It does nothing when it doesn't exist: the script can remove files too.
+     */
+    public function remove(): void
+    {
+        self::removeDirectory($this->path);
+    }
+
+    private static function removeDirectory(string $directory): void
+    {
+        try {
+            // It never gives the parent directory. Read at once: removing a file while reading could skip others.
+            $paths = array_keys(iterator_to_array(new FilesystemIterator($directory)));
+        } catch (UnexpectedValueException) {
+            return;
+        }
+
+        foreach ($paths as $path) {
+            if (is_dir($path) && ! is_link($path)) {
+                self::removeDirectory($path);
+            } else {
+                @unlink($path);
+            }
+        }
+
+        @rmdir($directory);
+    }
+}

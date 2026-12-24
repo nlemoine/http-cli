@@ -4,45 +4,34 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Server;
 
-use InvalidArgumentException;
 use LogicException;
 use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
-use n5s\HttpCli\Request\Url;
 use Throwable;
 
 /**
- * One request to a PHP server and its response, on a socket that never blocks.
+ * One request to a PHP server and its response, on a socket that never blocks. A child class knows the protocol.
  *
  * The server moves it, see ServerInterface::select().
  *
  * @internal
  */
-final class Connection
+abstract class Connection
 {
-    /**
-     * The parser of the built-in server closes the connection without a word after that many bytes.
-     */
-    private const int MAX_HEAD_SIZE = 80 * 1024;
-
     private const int CHUNK_SIZE = 65536;
 
     /**
-     * The methods that the built-in server of every supported PHP version knows.
+     * The next bytes to send. Emptied by a server that refuses them.
      */
-    private const array KNOWN_METHODS = [
-        'GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'TRACE', 'CONNECT', 'PROPFIND', 'PROPPATCH', 'MKCOL',
-        'COPY', 'MOVE', 'LOCK', 'UNLOCK', 'REPORT', 'MKACTIVITY', 'CHECKOUT', 'MERGE', 'M-SEARCH', 'NOTIFY', 'SUBSCRIBE',
-        'UNSUBSCRIBE', 'SEARCH', 'MKCALENDAR',
-    ];
+    protected string $buffer = '';
 
     /**
-     * They describe how a client sends the body, which is decided here.
+     * What the server is told about the size of the body, null for nothing
      */
-    private const array TRANSFER_HEADERS = ['content-length', 'transfer-encoding', 'expect'];
+    protected readonly ?int $contentLength;
 
     private ?float $startTime = null;
 
@@ -63,18 +52,11 @@ final class Connection
      */
     private int $bodyOffset = 0;
 
-    /**
-     * The next bytes to send. Emptied by a server that refuses them.
-     */
-    private string $buffer;
-
     private bool $isEnded = false;
 
     private bool $isInCallback = false;
 
     private bool $isClosed = false;
-
-    private readonly ResponseParser $response;
 
     private string $content = '';
 
@@ -87,16 +69,12 @@ final class Connection
 
     private ?Throwable $exception = null;
 
-    /**
-     * @param string $secret First segment of the path. The server refuses a request without it.
-     */
-    public function __construct(
+    protected function __construct(
         Request $request,
-        string $secret,
         private readonly TransferOptions $options,
+        private readonly ResponseParser $response,
     ) {
         $this->lastActivityTime = self::getTime();
-        $this->response = new ResponseParser($request->method);
 
         if (is_string($request->body)) {
             $this->body = $request->body;
@@ -105,15 +83,8 @@ final class Connection
             [$this->body, $length] = self::copyStream($request->body);
         }
 
-        $this->buffer = self::getHead($request, $secret, $length);
-
-        if (strlen($this->buffer) > self::MAX_HEAD_SIZE) {
-            throw new InvalidArgumentException(sprintf(
-                'The request line and the headers must not be longer than %d bytes, %d given.',
-                self::MAX_HEAD_SIZE,
-                strlen($this->buffer)
-            ));
-        }
+        // As HTTP clients do: these methods have a body, even when it is empty
+        $this->contentLength = $length > 0 || in_array($request->method, ['POST', 'PUT', 'PATCH'], true) ? $length : null;
     }
 
     /**
@@ -133,37 +104,11 @@ final class Connection
     }
 
     /**
-     * @throws ConnectException
-     */
-    public function open(int $port): void
-    {
-        // The default context could have options for the requests that the application sends elsewhere
-        $socket = @stream_socket_client('tcp://127.0.0.1:' . $port, $errorCode, $errorMessage, 5, STREAM_CLIENT_CONNECT, stream_context_create());
-
-        if ($socket === false) {
-            throw new ConnectException(sprintf('Could not connect to PHP: %s', $errorMessage));
-        }
-
-        stream_set_blocking($socket, false);
-        stream_set_chunk_size($socket, self::CHUNK_SIZE);
-        $this->socket = $socket;
-        $this->lastActivityTime = self::getTime();
-    }
-
-    /**
      * @return resource|null Null when the connection is not open
      */
     public function getSocket()
     {
         return $this->socket;
-    }
-
-    /**
-     * The address by which the server names this connection in its log.
-     */
-    public function getLocalAddress(): string
-    {
-        return $this->socket === null ? '' : (string) stream_socket_get_name($this->socket, false);
     }
 
     /**
@@ -199,7 +144,7 @@ final class Connection
         $this->buffer = substr($this->buffer, $length);
 
         if ($this->buffer === '') {
-            $this->buffer = $this->readBody();
+            $this->buffer = $this->encode($this->readBody());
         }
     }
 
@@ -217,7 +162,8 @@ final class Connection
         $data = (string) @fread($this->socket, self::CHUNK_SIZE);
 
         if ($data !== '') {
-            $this->receive($data);
+            $this->lastActivityTime = self::getTime();
+            $this->decode($data);
         } elseif (feof($this->socket)) {
             $this->isEnded = true;
             $this->lastActivityTime = self::getTime();
@@ -397,6 +343,38 @@ final class Connection
         return $this->errorOutput;
     }
 
+    /**
+     * @param string $data The next bytes of the body, empty at the end
+     * @return string The ones to send for them
+     */
+    abstract protected function encode(string $data): string;
+
+    /**
+     * Give what the server has sent to receive(), without what belongs to the protocol.
+     *
+     * @throws TransportException When it is not a response. The callbacks can throw anything.
+     */
+    abstract protected function decode(string $data): void;
+
+    /**
+     * @param string $address As for stream_socket_client()
+     * @throws ConnectException With the error of the system as code
+     */
+    protected function connect(string $address): void
+    {
+        // The default context could have options for the requests that the application sends elsewhere
+        $socket = @stream_socket_client($address, $errorCode, $errorMessage, 5, STREAM_CLIENT_CONNECT, stream_context_create());
+
+        if ($socket === false) {
+            throw new ConnectException(sprintf('Could not connect to PHP: %s', $errorMessage), (int) $errorCode);
+        }
+
+        stream_set_blocking($socket, false);
+        stream_set_chunk_size($socket, self::CHUNK_SIZE);
+        $this->socket = $socket;
+        $this->lastActivityTime = self::getTime();
+    }
+
     private function getResponse(): ResponseParser
     {
         if (! $this->isClosed) {
@@ -442,39 +420,6 @@ final class Connection
         rewind($copy);
 
         return [$copy, $length];
-    }
-
-    private static function getHead(Request $request, string $secret, int $length): string
-    {
-        // The server answers with an error to a method it doesn't know. PHP treats PUT the same way: it doesn't parse the
-        // body, and the script can read it. The script gets the real method with the server params.
-        $method = in_array($request->method, self::KNOWN_METHODS, true) ? $request->method : 'PUT';
-        $head = sprintf("%s /%s%s HTTP/1.1\r\n", $method, $secret, $request->getRequestTarget());
-
-        if (! $request->hasHeader('Host')) {
-            $head .= sprintf("Host: %s\r\n", self::getDefaultHost($request));
-        }
-
-        foreach ($request->headers as [$name, $value]) {
-            if (! in_array(strtolower($name), self::TRANSFER_HEADERS, true)) {
-                $head .= sprintf("%s: %s\r\n", $name, $value);
-            }
-        }
-
-        // As HTTP clients do: these methods have a body, even when it is empty
-        if ($length > 0 || in_array($request->method, ['POST', 'PUT', 'PATCH'], true)) {
-            $head .= sprintf("Content-Length: %d\r\n", $length);
-        }
-
-        return $head . "\r\n";
-    }
-
-    private static function getDefaultHost(Request $request): string
-    {
-        $url = Url::parse($request->url);
-        $defaultPort = $url->scheme === 'https' ? 443 : 80;
-
-        return in_array($url->port, [null, $defaultPort], true) ? $url->host : $url->host . ':' . $url->port;
     }
 
     private static function getTime(): float
