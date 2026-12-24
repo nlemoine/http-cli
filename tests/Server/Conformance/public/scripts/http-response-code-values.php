@@ -1,0 +1,1 @@
+<?php $a = http_response_code(); $b = http_response_code(201); $c = http_response_code(); header("Content-Type: text/plain"); echo var_export([$a, $b, $c], true);

@@ -1,0 +1,1 @@
+<?php $a = fopen("php://input", "r"); $x = fread($a, 3); rewind($a); $y = stream_get_contents($a); $b = file_get_contents("php://input"); echo json_encode([$x, strlen($y), strlen($b)]);

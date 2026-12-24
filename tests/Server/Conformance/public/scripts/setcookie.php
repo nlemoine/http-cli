@@ -1,0 +1,1 @@
+<?php setcookie("a", "b c+d", ["path" => "/", "httponly" => true, "samesite" => "Lax"]); setrawcookie("r", "raw%20value"); setcookie("del", "", time() - 3600); echo "ok";

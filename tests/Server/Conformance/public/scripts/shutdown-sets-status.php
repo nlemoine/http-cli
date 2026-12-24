@@ -1,0 +1,1 @@
+<?php register_shutdown_function(function () { http_response_code(503); header("X-Shutdown: 1"); }); echo "body";

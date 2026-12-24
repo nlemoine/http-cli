@@ -1,0 +1,1 @@
+<?php echo "out"; flush(); var_dump(headers_sent());

@@ -1,0 +1,1 @@
+<?php setcookie("before", "1"); session_start(); setcookie("after", "2"); echo "ok";

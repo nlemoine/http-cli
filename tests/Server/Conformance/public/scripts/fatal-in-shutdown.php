@@ -1,0 +1,1 @@
+<?php ini_set("display_errors", "0"); register_shutdown_function(function () { undefined_in_shutdown(); }); echo "body";

@@ -1,0 +1,1 @@
+<?php $f = fopen("php://memory", "w+"); fwrite($f, str_repeat("m", 100000)); rewind($f); echo strlen(stream_get_contents($f)); $t = fopen("php://temp/maxmemory:1024", "w+"); fwrite($t, "temp"); rewind($t); echo fread($t, 10); echo file_get_contents("php://filter/read=string.toupper/resource=data://text/plain,abc");

@@ -1,0 +1,1 @@
+<?php session_start(); $_SESSION["a"] = 1; session_write_close(); echo "closed:", session_status();

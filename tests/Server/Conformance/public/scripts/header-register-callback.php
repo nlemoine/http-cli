@@ -1,0 +1,1 @@
+<?php header_register_callback(function () { header("X-Callback: 1"); header_remove("X-Powered-By"); }); echo "x";

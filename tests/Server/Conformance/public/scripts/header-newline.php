@@ -1,0 +1,1 @@
+<?php ini_set("display_errors", "0"); header("X-A: a\r\nX-B: b"); echo json_encode(headers_list());

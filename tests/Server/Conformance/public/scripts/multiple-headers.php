@@ -1,0 +1,1 @@
+<?php header("X-A: 1"); header("X-A: 2", false); header("X-B: 1"); header("x-b: 2"); header("X-C: 1"); header_remove("x-c"); echo json_encode(headers_list());

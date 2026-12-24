@@ -1,0 +1,1 @@
+<?php ob_start(function ($b) { header("X-Ob: " . strlen($b)); return strtoupper($b); }); echo "buffered";

@@ -21,4 +21,6 @@ return ECSConfig::configure()
     ->withSkip([
         // Skip functions.php as it defines global functions intentionally
         __DIR__ . '/src/Runtime/functions.php',
+        // The recorded results of these scripts contain their line numbers
+        __DIR__ . '/tests/Server/Conformance/public',
     ]);

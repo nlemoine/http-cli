@@ -1,0 +1,1 @@
+<?php file_put_contents("php://stderr", "to stderr\n"); error_log("logged"); echo "ok";
