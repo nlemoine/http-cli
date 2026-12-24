@@ -122,7 +122,7 @@ final readonly class ScriptResolver
     private function resolveScript(string $documentRootRealPath, array $segments, string $pathInfo = ''): Script
     {
         $scriptName = '/' . implode('/', $segments);
-        $realPath = realpath($this->documentRoot . $scriptName);
+        $realPath = RealPath::resolve($this->documentRoot . $scriptName);
 
         if (
             $realPath === false
@@ -169,7 +169,7 @@ final readonly class ScriptResolver
 
         // The separator is the one removed in the constructor: without it, the root of the filesystem would be an empty
         // path, which is the working directory for realpath()
-        $documentRootRealPath = realpath($this->documentRoot . '/');
+        $documentRootRealPath = RealPath::resolve($this->documentRoot . '/');
 
         if ($documentRootRealPath === false || ! is_dir($documentRootRealPath)) {
             throw new RuntimeException(sprintf('The document root "%s" does not exist or is not a directory.', $this->documentRoot));
