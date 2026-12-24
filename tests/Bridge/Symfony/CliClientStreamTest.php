@@ -571,14 +571,15 @@ final class CliClientStreamTest extends AbstractHttpCliTestCase
     {
         $this->createTestFile('index', self::SYNCHRONIZE);
         $client = $this->createClient();
+        // The one with the short timeout ends before the last one: alone, it would reach it
         $responses = [
-            $client->request('GET', 'http://localhost/?wait=ready', [
+            $client->request('GET', 'http://localhost/?wait=over-2', [
                 'timeout' => 10,
             ]),
             $client->request('GET', 'http://localhost/', [
                 'timeout' => 10,
             ]),
-            $client->request('GET', 'http://localhost/?wait=ready', [
+            $client->request('GET', 'http://localhost/?wait=over-1', [
                 'timeout' => 0.01,
             ]),
         ];
@@ -588,8 +589,7 @@ final class CliClientStreamTest extends AbstractHttpCliTestCase
             $this->assertFalse($chunk->isTimeout());
 
             if ($chunk->isLast()) {
-                ++$last;
-                touch($this->tempDir . '/ready');
+                touch($this->tempDir . '/over-' . ++$last);
             }
         }
 

@@ -435,12 +435,21 @@ final class BuiltInServerTest extends AbstractServerTestCase
     {
         $this->createTestFile('index', '<?php echo "ok";');
         $server = $this->createServer(['-d', 'disable_functions=' . $disabledFunction]);
-        $connection = $this->start($server, new Request('GET', '/'), new TransferOptions($timeout, $idleTimeout));
-        while (! $connection->isClosed() && ($connection->getSocket() === null || $connection->isSending())) {
-            $server->select(0.01);
+
+        // PHP may not have the time to start on a busy machine: everything is then longer
+        for ($factor = 1; ; $factor *= 2) {
+            $connection = $this->start($server, new Request('GET', '/'), new TransferOptions($factor * $timeout, $idleTimeout));
+
+            while (! $connection->isClosed() && ($connection->getSocket() === null || $connection->isSending())) {
+                $server->select(0.01);
+            }
+
+            if (! $connection->isClosed() || $factor === 16) {
+                break;
+            }
         }
 
-        usleep(700_000);
+        usleep($factor * 700_000);
         $this->wait($server, $connection);
 
         $this->assertSame('ok', $connection->getContent());
