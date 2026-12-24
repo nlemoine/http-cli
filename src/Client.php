@@ -55,13 +55,15 @@ final class Client
     private ?ServerInterface $server = null;
 
     /**
-     * request() doesn't use the last three parameters.
+     * request() doesn't use the last four parameters.
      *
      * @param array<string, string|null> $serverParams Entries of $_SERVER for every request, which win over the ones made
      *                                                 from it. Null removes one.
      * @param array<string, string|false> $env Environment variables of PHP, on top of the ones of the current process.
      *                                         False removes one.
      * @param list<string> $phpOptions Arguments for the PHP binary, such as ['-d', 'memory_limit=256M']
+     * @param int $maxHostConnections Requests that can have a PHP at the same time. The others wait for their turn, which
+     *                                doesn't count in their timeout.
      */
     public function __construct(
         string $documentRoot,
@@ -72,9 +74,14 @@ final class Client
         private readonly array $serverParams = [],
         private readonly array $env = [],
         private readonly array $phpOptions = [],
+        private readonly int $maxHostConnections = 6,
     ) {
         if ($documentRoot === '') {
             throw new InvalidArgumentException('The document root must not be empty.');
+        }
+
+        if ($maxHostConnections < 1) {
+            throw new InvalidArgumentException('The maximum number of connections must be at least 1.');
         }
 
         if (preg_match('#^(?:[/\\\\]|[A-Za-z]:)#', $documentRoot) !== 1) {
@@ -151,7 +158,7 @@ final class Client
         $server = $this->server ??= new BuiltInServer($this->documentRoot, $this->getPhpExecutable(), $this->phpOptions, $this->env);
         $serverParams = ServerParams::fromRequest($request, $script, $this->documentRoot, $this->serverParams);
 
-        return PendingResponse::fromConnection($server->start($request, $script, $serverParams, $options), $server);
+        return PendingResponse::fromConnection($server->start($request, $script, $serverParams, $options, $this->maxHostConnections), $server);
     }
 
     /**

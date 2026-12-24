@@ -52,9 +52,10 @@ final class BuiltInServer implements ServerInterface
     private const string ADDRESS = '127\.0\.0\.1:\d+';
 
     /**
-     * @var array<int, array{connection: Connection, process: Process, errorOutput: string, processId: int|false, secret: string, directory: string, session: array{array<mixed>, string}|null}>
-     *      Requests that are not over, by ID of their connection. The process ID is the one of the caller. A session is
-     *      the given array and its serialized form.
+     * @var array<int, array{connection: Connection, process: Process, maxHostConnections: int, errorOutput: string, processId: int|false, secret: string, directory: string, context: string, session: array{array<mixed>, string}|null}>
+     *      Requests that are not over, by ID of their connection and in the order of their turns. The ones whose process is
+     *      started come first, then the ones that wait. The process ID is the one of the caller. The context is what the
+     *      router needs. A session is the given array and its serialized form.
      */
     private array $requests = [];
 
@@ -110,56 +111,45 @@ final class BuiltInServer implements ServerInterface
         throw new BadMethodCallException('Cannot unserialize ' . self::class);
     }
 
-    public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions()): Connection
+    public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
         $secret = bin2hex(random_bytes(16));
         $connection = new Connection($request, $secret, $options);
         $id = spl_object_id($connection);
         $session = $options->session === null ? null : [$options->session, serialize($options->session)];
         $directory = $this->getDirectory() . DIRECTORY_SEPARATOR . bin2hex(random_bytes(8));
-
-        self::createDirectory($directory);
-
-        try {
-            // The other users of the machine can read a command line, and Windows limits the size of the environment
-            self::writeFile(self::getContextFile($directory), serialize([
+        $process = new Process($this->getCommand($directory), $this->documentRoot, [
+            // The server would start that many processes
+            'PHP_CLI_SERVER_WORKERS' => false,
+        ] + $this->env, timeout: null);
+        // The process would keep everything
+        $process->disableOutput();
+        $this->requests[$id] = [
+            'connection' => $connection,
+            'process' => $process,
+            'maxHostConnections' => $maxHostConnections,
+            'errorOutput' => '',
+            'processId' => self::getProcessId(),
+            'secret' => $secret,
+            'directory' => $directory,
+            'context' => serialize([
                 'secret' => $secret,
                 'script' => $script->realPath,
                 'server' => $serverParams,
                 'session' => $session === null ? null : self::getSessionFile($directory),
-            ]));
+            ]),
+            'session' => $session,
+        ];
 
-            if ($session !== null) {
-                self::writeFile(self::getSessionFile($directory), $session[1]);
+        if ($this->getNextId() === $id) {
+            try {
+                $this->startProcess($id);
+            } catch (Throwable $e) {
+                unset($this->requests[$id]);
+                self::removeDirectory($directory);
+
+                throw $e;
             }
-
-            $process = new Process($this->getCommand($directory), $this->documentRoot, [
-                // The server would start that many processes
-                'PHP_CLI_SERVER_WORKERS' => false,
-            ] + $this->env, timeout: null);
-            $this->requests[$id] = [
-                'connection' => $connection,
-                'process' => $process,
-                'errorOutput' => '',
-                'processId' => self::getProcessId(),
-                'secret' => $secret,
-                'directory' => $directory,
-                'session' => $session,
-            ];
-            // The process would keep everything
-            $process->disableOutput();
-            $process->start(function (string $type, string $data) use ($id): void {
-                $this->hasOutput = true;
-
-                if ($type === Process::ERR && isset($this->requests[$id])) {
-                    $this->requests[$id]['errorOutput'] = substr($this->requests[$id]['errorOutput'] . $data, -self::MAX_ERROR_OUTPUT_SIZE);
-                }
-            });
-        } catch (Throwable $e) {
-            unset($this->requests[$id]);
-            self::removeDirectory($directory);
-
-            throw $e instanceof ExceptionInterface ? new ConnectException('Could not start PHP: ' . $e->getMessage(), 0, $e) : $e;
         }
 
         return $connection;
@@ -172,12 +162,29 @@ final class BuiltInServer implements ServerInterface
         // A pipe can't be waited for on every system. A shorter wait lets PHP go on when it has filled it.
         $isBusy = false;
 
-        foreach (array_keys($this->requests) as $id) {
+        foreach ($this->getStartedIds() as $id) {
             $this->update($id);
         }
 
+        while (($id = $this->getNextId()) !== null) {
+            // It ends the requests of another process, of which this one is a copy: they must not run twice
+            $this->update($id);
+
+            if (! isset($this->requests[$id])) {
+                continue;
+            }
+
+            try {
+                $this->startProcess($id);
+            } catch (Throwable $e) {
+                $this->close($id, $e);
+            }
+        }
+
         // Only now: a callback can start and end other requests
-        foreach ($this->requests as $id => ['connection' => $connection]) {
+        foreach ($this->getStartedIds() as $id) {
+            $connection = $this->requests[$id]['connection'];
+
             if ($connection->isInCallback()) {
                 continue;
             }
@@ -223,6 +230,75 @@ final class BuiltInServer implements ServerInterface
         }
     }
 
+    /**
+     * The requests whose process is started, without looking at the ones that wait: they can be many.
+     *
+     * @return list<int>
+     */
+    private function getStartedIds(): array
+    {
+        $ids = [];
+
+        foreach ($this->requests as $id => ['process' => $process]) {
+            if (! $process->isStarted()) {
+                break;
+            }
+
+            $ids[] = $id;
+        }
+
+        return $ids;
+    }
+
+    /**
+     * The first request that waits for its turn, null when there is none or when it still has to wait.
+     */
+    private function getNextId(): ?int
+    {
+        $count = 0;
+
+        foreach ($this->requests as $id => ['connection' => $connection, 'process' => $process, 'maxHostConnections' => $maxHostConnections]) {
+            if (! $process->isStarted()) {
+                return $count < $maxHostConnections ? $id : null;
+            }
+
+            // Its callback can wait for the next request, which would never have its turn
+            if (! $connection->isInCallback()) {
+                $count++;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @throws TransportException
+     */
+    private function startProcess(int $id): void
+    {
+        ['connection' => $connection, 'process' => $process, 'directory' => $directory, 'context' => $context, 'session' => $session] = $this->requests[$id];
+        $connection->startTimer();
+        self::createDirectory($directory);
+        // The other users of the machine can read a command line, and Windows limits the size of the environment
+        self::writeFile(self::getContextFile($directory), $context);
+
+        if ($session !== null) {
+            self::writeFile(self::getSessionFile($directory), $session[1]);
+        }
+
+        try {
+            $process->start(function (string $type, string $data) use ($id): void {
+                $this->hasOutput = true;
+
+                if ($type === Process::ERR && isset($this->requests[$id])) {
+                    $this->requests[$id]['errorOutput'] = substr($this->requests[$id]['errorOutput'] . $data, -self::MAX_ERROR_OUTPUT_SIZE);
+                }
+            });
+        } catch (ExceptionInterface $e) {
+            throw new ConnectException('Could not start PHP: ' . $e->getMessage(), 0, $e);
+        }
+    }
+
     private function update(int $id): void
     {
         // A callback of another request may have ended this one
@@ -242,6 +318,11 @@ final class BuiltInServer implements ServerInterface
             unset($this->requests[$id]);
             $connection->close(exception: new TransportException('The request belongs to the process that has started it.'));
 
+            return;
+        }
+
+        if (! $process->isStarted()) {
+            // It waits for its turn
             return;
         }
 

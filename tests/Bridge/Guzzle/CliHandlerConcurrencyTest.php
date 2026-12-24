@@ -114,6 +114,84 @@ final class CliHandlerConcurrencyTest extends AbstractHttpCliTestCase
         $this->assertSame(['a', 'b', 'c', 'd'], array_map(self::getBody(...), $responses));
     }
 
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testTheRequestsAboveTheLimitOfTheClientWaitForTheirTurn(bool $isPool): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $client = $this->createLimitedClient(2);
+        $requests = array_map(static fn (int $n): Request => new Request('GET', 'http://localhost/?n=' . $n), range(0, 11));
+
+        $responses = $isPool
+            ? Pool::batch($client, $requests, [
+                'concurrency' => 12,
+            ])
+            : Utils::unwrap(array_map(static fn (Request $request): PromiseInterface => $client->sendAsync($request), $requests));
+
+        $this->assertSame(array_map(strval(...), range(0, 11)), array_map(self::getBody(...), $responses));
+        $this->assertRanInTurn(2, 12);
+    }
+
+    /**
+     * Its request must not keep the only place for itself.
+     */
+    #[TestWith([RequestOptions::ON_HEADERS])]
+    #[TestWith([RequestOptions::SINK])]
+    #[TestWith([RequestOptions::ON_STATS])]
+    #[TestWith(['then'])]
+    public function testACallbackCanSendAnotherRequestWhateverTheLimit(string $option): void
+    {
+        $this->failAfter(60);
+        $client = $this->createLimitedClient(1);
+        $inner = null;
+        $callback = static function () use ($client, &$inner): void {
+            $inner = self::getBody($client->get('/?echo=inner'));
+        };
+        $options = $option === 'then' ? [] : [
+            $option => self::createCallback($option, $callback),
+        ];
+        $promise = $client->getAsync('/?echo=outer', $options);
+        $waiting = $client->getAsync('/?echo=waiting');
+
+        if ($option === 'then') {
+            $promise = $promise->then(static function (ResponseInterface $response) use ($callback): ResponseInterface {
+                $callback();
+
+                return $response;
+            });
+        }
+
+        $this->assertSame('outer', self::getBody($promise->wait()));
+        $this->assertSame('inner', $inner);
+        $this->assertSame('waiting', self::getBody($waiting->wait()));
+    }
+
+    public function testRedirectsRetriesAndDelaysWithOnePlace(): void
+    {
+        $client = $this->createLimitedClient(1);
+        $this->handler->push(Middleware::retry(
+            static fn (int $retries, RequestInterface $request): bool => $retries < 2 && $request->getUri()->getPath() === '/retry',
+            static fn (): int => 1,
+        ));
+        $promises = [
+            $client->getAsync('/?location=' . rawurlencode('/?echo=target')),
+            $client->getAsync('/retry?echo=retried'),
+            $client->getAsync('/?echo=delayed', [
+                RequestOptions::DELAY => 1,
+            ]),
+            // It would keep the place, if it were counted before it starts
+            $client->getAsync('/', [
+                RequestOptions::DELAY => 600_000,
+            ]),
+            $client->getAsync('/?echo=last'),
+        ];
+        $delayed = $promises[3];
+        unset($promises[3]);
+
+        $this->assertSame(['target', 'retried', 'delayed', 'last'], array_map(self::getBody(...), array_values(Utils::unwrap($promises))));
+        $delayed->cancel();
+    }
+
     public function testARedirectIsFollowedWhileAnotherRequestIsWaitedFor(): void
     {
         $redirect = $this->client->getAsync('/', [
@@ -388,6 +466,13 @@ final class CliHandlerConcurrencyTest extends AbstractHttpCliTestCase
 
         $this->expectException(CancellationException::class);
         $promise->wait();
+    }
+
+    private function createLimitedClient(int $maxHostConnections): GuzzleClient
+    {
+        $this->handler->setHandler(new CliHandler(new Client($this->testDocumentRoot, maxHostConnections: $maxHostConnections)));
+
+        return $this->client;
     }
 
     /**

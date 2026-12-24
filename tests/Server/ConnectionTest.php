@@ -437,6 +437,7 @@ final class ConnectionTest extends TestCase
     public function testReachesTheTimeout(): void
     {
         $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.3));
+        $connection->startTimer();
         $connection->checkTimeout();
         $connection->receive('HTTP');
         usleep(400_000);
@@ -490,9 +491,23 @@ final class ConnectionTest extends TestCase
         $this->assertFalse($connection->isClosed());
     }
 
+    public function testTheTimeoutDoesNotCountTheTimeBeforePhpIsStarted(): void
+    {
+        $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.2));
+        usleep(300_000);
+        $connection->checkTimeout();
+        $this->assertNull($connection->getStartTime());
+
+        $connection->startTimer();
+        $connection->checkTimeout();
+
+        $this->assertEqualsWithDelta(hrtime(true) / 1e9, $connection->getStartTime(), 0.2);
+    }
+
     public function testNoLimit(): void
     {
         $connection = new Connection(new Request('GET', '/'), 'secret', new TransferOptions(timeout: 0.0));
+        $connection->startTimer();
         usleep(1000);
 
         $connection->checkTimeout();

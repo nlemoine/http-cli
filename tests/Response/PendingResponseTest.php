@@ -94,6 +94,19 @@ final class PendingResponseTest extends TestCase
         $this->assertSame(0.0, $server->timeouts[array_key_last($server->timeouts)]);
     }
 
+    public function testTheStartTimeIsTheOneOfPhp(): void
+    {
+        $connection = self::createConnection();
+        $pending = PendingResponse::fromConnection($connection, $this->createServer());
+
+        $this->assertNull($pending->getStartTime());
+        $connection->startTimer();
+        $this->assertSame($connection->getStartTime(), $pending->getStartTime());
+        $connection->close();
+        $this->assertSame($connection->getStartTime(), $pending->getStartTime());
+        $this->assertNull(PendingResponse::fromResponse(new Response(200, [], ''), new TransferOptions())->getStartTime());
+    }
+
     public function testThrowsTheSameExceptionEachTime(): void
     {
         $exception = new RuntimeException('failure');
@@ -318,7 +331,7 @@ final class PendingResponseTest extends TestCase
             ) {
             }
 
-            public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions()): Connection
+            public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
             {
                 throw new LogicException('Not used');
             }

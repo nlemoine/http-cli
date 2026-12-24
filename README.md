@@ -88,7 +88,7 @@ $response = $client->post('/api/users', [
 ]);
 ```
 
-`requestAsync()`, `Pool` and `GuzzleHttp\Promise\Utils` run the scripts at the same time, one PHP process for each request:
+`requestAsync()`, `Pool` and `GuzzleHttp\Promise\Utils` run the scripts at the same time, one PHP process for each request, up to the [limit](#requests-at-the-same-time) of the client:
 
 ```php
 use GuzzleHttp\Promise\Utils;
@@ -215,8 +215,17 @@ $client = new Client(
     globalsHandler: null,                // GlobalsHandler to customize superglobals
     phpExecutable: null,                 // PHP binary path (auto-detected)
     staticFiles: null,                   // StaticFiles to serve the files that aren't PHP scripts
+    maxHostConnections: 6,               // Requests that can run at the same time
 );
 ```
+
+### Requests at the Same Time
+
+With Guzzle, Symfony HttpClient and WordPress Requests, a client runs 6 PHP processes at once by default. The other requests wait for their turn, in the order they were started. The wait doesn't count in the timeouts, so you can start as many requests as you want.
+
+Raise `maxHostConnections` when your scripts spend their time waiting (for a database or another site), or when your machine has more than 6 processors. Raise it too when your scripts wait for each other: with a limit of 6, 7 scripts that need each other reach their timeout. Lower it on a small machine, or when your host limits the number of processes. The limit is the one of a `Client`: two clients run up to 12 processes.
+
+No option limits the wait itself. A synchronous request waits for all the ones you have started before it, and scripts that never end block the next requests: give a `timeout` to Guzzle, which has none by default. With Symfony HttpClient, a response that waits follows the `timeout` of the ones that run when it is longer than its own.
 
 ### Globals Handler
 
@@ -336,7 +345,7 @@ Any other option is ignored too.
 | `user_data` | ✅ |
 | `buffer` | ✅ |
 | `timeout` | ✅ seconds without any output of the script |
-| `max_duration` | ✅ redirects included |
+| `max_duration` | ✅ redirects included, without the wait for a free PHP process |
 | `max_redirects` | ✅ on the same host only, see [Behavioral Differences](#behavioral-differences) |
 | `on_progress` | ✅ called when the response is complete, not while the script runs |
 | `auth_ntlm` | ❌ refused |
@@ -368,7 +377,7 @@ An unknown option throws an `InvalidArgumentException`.
 | `verify` | ❌ ignored |
 | `verifyname` | ❌ ignored |
 
-The requests of `Requests::request_multiple()` run at the same time, each one with its own PHP, and all of them start at once. PHP gives up a large response that nobody reads for ten seconds: a `complete` callback or a hook that takes longer can make the other requests fail.
+The requests of `Requests::request_multiple()` run at the same time, each one with its own PHP, up to the [limit](#requests-at-the-same-time) of the client. PHP gives up a large response that nobody reads for ten seconds: a `complete` callback or a hook that takes longer can make the other requests fail.
 
 The hooks of Requests work, except the ones of its own transports: from `curl.*` and `fsockopen.*`, only `fsockopen.after_headers` is called. The transport has its own hooks:
 
@@ -410,6 +419,7 @@ With Guzzle, Symfony HttpClient and WordPress Requests, PHP itself reads the req
     The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started. The `index.php` of a directory is the exception: `file` gets the request instead.
 - **Host**: The host of the URL only fills `$_SERVER`, every request is answered from your document root. When the HTTP client follows a redirect to another site, that site is never contacted, your document root answers instead. Guzzle and WordPress Requests follow redirects, and so do Symfony's `HttpBrowser` and decorators such as `NoPrivateNetworkHttpClient`.
 - **WordPress Requests without `blocking`**: With `'blocking' => false`, as WordPress does for `wp-cron.php`, Requests doesn't want the response. The script still runs to its end before the call returns, because PHP stops with the request. The `timeout` option is ignored, the limit is 60 seconds. If the script fails or takes longer, the caller is not told. An exception is only thrown when PHP can't start or refuses the request.
+- **Many requests at once**: A client runs `maxHostConnections` PHP processes at the same time, 6 by default, and the other requests [wait for their turn](#requests-at-the-same-time). This wait doesn't count in `timeout`, nor in the `max_duration` of Symfony HttpClient. The clients that use cURL count it. The request that follows a redirect or a retry waits for its turn again. A request whose callback runs (`on_headers` of Guzzle for example) doesn't count in the limit, so the callback can send other requests.
 - **Redirects with Symfony HttpClient**: They are followed on the same host only. `http` and `https` with their default ports are the same host, another port or a subdomain such as `www.` is not. The other redirects are not followed: the response is the `3xx` one, and `getInfo('redirect_url')` gives the target.
 - **Responses of Symfony HttpClient**: `stream()` gives nothing before the end of the script, and the whole body is kept in memory, even with `'buffer' => false`. If the script fails after its headers, you get the exception but not the status. A response that is destroyed without being read waits for the end of the script, not only for its headers. The ones you still have when your process ends are waited for too. Call `cancel()` to stop PHP.
 - **Large responses of Symfony HttpClient**: PHP gives up a large response that nobody reads for ten seconds, and the response throws a `TransportExceptionInterface`. Reading any response of the client is enough to receive the others.

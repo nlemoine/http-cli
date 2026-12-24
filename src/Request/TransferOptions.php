@@ -16,7 +16,8 @@ final readonly class TransferOptions
     public const float DEFAULT_TIMEOUT = 60.0;
 
     /**
-     * @param float $timeout Seconds for the whole request, the start of PHP included. 0 for no limit.
+     * @param float $timeout Seconds for the whole request, the start of PHP included, but not the time during which the
+     *                       client makes it wait for its turn. 0 for no limit.
      * @param float|null $idleTimeout Seconds without anything sent or received, once PHP is started. Null for no limit.
      * @param array<string, mixed>|null $session What the session of the script holds when it starts it. Null leaves the
      *                                           session to PHP, which keeps it for the next requests in its own files.

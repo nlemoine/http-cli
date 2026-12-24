@@ -20,11 +20,16 @@ interface ServerInterface
     /**
      * Start PHP for a request, without waiting for it: select() does the rest.
      *
+     * When too many requests have a PHP already, this one waits for its turn, and select() starts PHP for it. What goes
+     * wrong then comes with its response.
+     *
      * @param array<string, string|null> $serverParams Entries of $_SERVER, null for one that must not exist
+     * @param int $maxHostConnections Requests of this server that can have a PHP at the same time, this one included. The
+     *                                ones whose callback runs don't count: it can wait for another request.
      * @throws InvalidArgumentException When PHP would refuse the request
      * @throws TransportException When PHP can't be started
      */
-    public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions()): Connection;
+    public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection;
 
     /**
      * Move every request that is not over, then wait until one of them has something to send or to read.

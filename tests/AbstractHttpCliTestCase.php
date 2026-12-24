@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Spatie\TemporaryDirectory\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
@@ -21,6 +22,18 @@ abstract class AbstractHttpCliTestCase extends TestCase
      * request is over. The second file is complete as soon as it exists: PHP can be stopped at any time after that.
      */
     protected const string REMEMBER = 'file_put_contents(dirname(__DIR__) . "/pid", getmypid()); file_put_contents(dirname(__DIR__) . "/directory.tmp", ini_get("upload_tmp_dir")); rename(dirname(__DIR__) . "/directory.tmp", dirname(__DIR__) . "/directory");';
+
+    /**
+     * Writes its number next to the document root when it starts and when it ends, for assertRanInTurn()
+     */
+    protected const string LOG_TURN = <<<'PHP'
+        <?php
+        $log = static fn (string $event) => file_put_contents(dirname(__DIR__) . '/log', $event . ' ' . $_GET['n'] . "\n", FILE_APPEND | LOCK_EX);
+        $log('start');
+        usleep(50000);
+        echo $_GET['n'];
+        $log('end');
+        PHP;
 
     /**
      * Spatie temporary directory instance.
@@ -55,6 +68,10 @@ abstract class AbstractHttpCliTestCase extends TestCase
 
     protected function tearDown(): void
     {
+        if (function_exists('pcntl_alarm')) {
+            pcntl_alarm(0);
+        }
+
         parent::tearDown();
 
         $this->temporaryDirectory->delete();
@@ -128,6 +145,48 @@ abstract class AbstractHttpCliTestCase extends TestCase
         $usage = getrusage() ?: [];
 
         return ($usage['ru_utime.tv_sec'] ?? 0) + ($usage['ru_stime.tv_sec'] ?? 0) + (($usage['ru_utime.tv_usec'] ?? 0) + ($usage['ru_stime.tv_usec'] ?? 0)) / 1e6;
+    }
+
+    /**
+     * For a test that would never end with a wrong code. Windows can't do it.
+     */
+    protected function failAfter(int $seconds): void
+    {
+        if (! function_exists('pcntl_alarm')) {
+            return;
+        }
+
+        pcntl_async_signals(true);
+        pcntl_signal(SIGALRM, static fn () => throw new RuntimeException('The test takes too long.'));
+        pcntl_alarm($seconds);
+    }
+
+    /**
+     * The scripts of LOG_TURN, numbered from 0, have all run in their order, and never more than the limit at once.
+     */
+    protected function assertRanInTurn(int $limit, int $count): void
+    {
+        $starts = [];
+        $ends = 0;
+
+        foreach (file($this->tempDir . '/log', FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            [$event, $number] = explode(' ', $line);
+
+            if ($event === 'end') {
+                $ends++;
+
+                continue;
+            }
+
+            $this->assertLessThan($limit, count($starts) - $ends, $line);
+            // The ones that start together can write in any order, but all the others before them have ended
+            $this->assertGreaterThan((int) $number - $limit, $ends, $line);
+            $starts[] = (int) $number;
+        }
+
+        sort($starts);
+        $this->assertSame(range(0, $count - 1), $starts);
+        $this->assertSame($count, $ends);
     }
 
     /**

@@ -634,6 +634,114 @@ final class CliClientStreamTest extends AbstractHttpCliTestCase
         $response->getContent();
     }
 
+    public function testTheRequestsAboveTheLimitOfTheClientWaitForTheirTurn(): void
+    {
+        $this->createTestFile('index', self::LOG_TURN);
+        $client = $this->createLimitedClient(2);
+        $responses = array_map(static fn (int $n): ResponseInterface => $client->request('GET', 'http://localhost/?n=' . $n), range(0, 11));
+
+        foreach (array_reverse($responses, true) as $n => $response) {
+            $this->assertSame((string) $n, $response->getContent());
+        }
+
+        $this->assertRanInTurn(2, 12);
+    }
+
+    /**
+     * Each limit is longer than a request, and shorter than all of them.
+     */
+    #[TestWith(['timeout'])]
+    #[TestWith(['max_duration'])]
+    public function testTheLimitsOfTimeDoNotCountTheWait(string $option): void
+    {
+        $this->createTestFile('index', '<?php usleep(500000); if (isset($_GET["to"])) { header("Location: " . $_GET["to"]); } echo "done";');
+        $client = $this->createLimitedClient(1)->withOptions([
+            $option => 4,
+        ]);
+        // The second request of the first one waits for the others, and both requests of the last one wait
+        $responses = array_map(
+            static fn (string $query): ResponseInterface => $client->request('GET', 'http://localhost/' . $query),
+            ['?to=/', '', '', '', '', '', '', '?to=/']
+        );
+
+        foreach (array_reverse($responses) as $response) {
+            $this->assertSame('done', $response->getContent());
+        }
+
+        $this->assertSame(1, $responses[0]->getInfo('redirect_count'));
+        $this->assertSame(1, $responses[7]->getInfo('redirect_count'));
+    }
+
+    public function testAResponseWaitsForOnesThatCanTakeLonger(): void
+    {
+        $this->createTestFile('index', '<?php usleep($_GET["ms"] * 1000); echo "done";');
+        $client = $this->createLimitedClient(1);
+        $slow = $client->request('GET', 'http://localhost/?ms=5000', [
+            'timeout' => 30,
+        ]);
+        $response = $client->request('GET', 'http://localhost/?ms=0', [
+            'timeout' => 3,
+        ]);
+
+        $this->assertSame('done', $response->getContent());
+        $this->assertSame('done', $slow->getContent());
+    }
+
+    /**
+     * It would never end: nothing stops the script that keeps the only place.
+     */
+    public function testAResponseDoesNotWaitForOneThatHasReachedItsTimeout(): void
+    {
+        $this->createTestFile('index', self::SYNCHRONIZE);
+        $client = $this->createLimitedClient(1);
+        $options = [
+            'timeout' => 0.5,
+        ];
+        $blocked = $client->request('GET', 'http://localhost/?wait=ready', $options);
+        $waiting = $client->request('GET', 'http://localhost/', $options);
+
+        foreach ([[$waiting], [$blocked, $waiting]] as $responses) {
+            $timeouts = [];
+
+            foreach ($client->stream($responses) as $response => $chunk) {
+                $this->assertTrue($chunk->isTimeout());
+                $timeouts[] = $response;
+            }
+
+            $this->assertSame($responses, $timeouts);
+        }
+
+        $blocked->cancel();
+        // More than what PHP needs to start on a slow machine
+        $chunks = [];
+        foreach ($client->stream($waiting, 15) as $chunk) {
+            $chunks[] = $chunk->getContent();
+        }
+
+        $this->assertSame(['', 'done', ''], $chunks);
+    }
+
+    /**
+     * The caller says how long it can wait, whatever the client does.
+     */
+    public function testAShortWaitForAResponseThatHasNotItsTurn(): void
+    {
+        $this->createTestFile('index', self::SYNCHRONIZE);
+        $client = $this->createLimitedClient(1);
+        $blocked = $client->request('GET', 'http://localhost/?wait=ready');
+        $waiting = $client->request('GET', 'http://localhost/');
+
+        foreach ([0.05, 0.0] as $timeout) {
+            foreach ($client->stream($waiting, $timeout) as $chunk) {
+                $this->assertTrue($chunk->isTimeout());
+            }
+        }
+
+        touch($this->tempDir . '/ready');
+        $this->assertSame('done', $waiting->getContent());
+        $this->assertSame('done', $blocked->getContent());
+    }
+
     public function testTheTimeoutIsNotTheOneOfTheWholeResponse(): void
     {
         $this->createTestFile('index', '<?php
@@ -738,6 +846,24 @@ final class CliClientStreamTest extends AbstractHttpCliTestCase
         $this->assertSame('', $process->getErrorOutput() . $process->getOutput());
         $this->assertSame(0, $process->getExitCode());
         $this->assertFileExists($this->testDocumentRoot . '/over');
+    }
+
+    /**
+     * Their timeout is longer than a script, and shorter than all of them.
+     */
+    public function testTheResponsesThatWaitForTheirTurnAreWaitedForWhenTheCallerEnds(): void
+    {
+        $this->createTestFile('index', '<?php usleep(1500000); touch(__DIR__ . "/over" . $_GET["n"]);');
+
+        $process = $this->runCaller(<<<'PHP'
+            $client = new n5s\HttpCli\Bridge\Symfony\CliClient(new n5s\HttpCli\Client($argv[1], maxHostConnections: 1), ['timeout' => 3.5]);
+            foreach ([1, 2, 3] as $n) {
+                $GLOBALS['response' . $n] = $client->request('GET', 'http://localhost/?n=' . $n);
+            }
+            PHP);
+
+        $this->assertSame('', $process->getErrorOutput() . $process->getOutput());
+        $this->assertCount(3, glob($this->testDocumentRoot . '/over*') ?: []);
     }
 
     public function testAResponseIsNotWaitedForAfterAFatalError(): void
@@ -884,6 +1010,11 @@ final class CliClientStreamTest extends AbstractHttpCliTestCase
         }
 
         return $chunks;
+    }
+
+    private function createLimitedClient(int $maxHostConnections): CliClient
+    {
+        return new CliClient(new Client($this->testDocumentRoot, maxHostConnections: $maxHostConnections));
     }
 
     private function createClient(string $file = 'index.php'): CliClient
