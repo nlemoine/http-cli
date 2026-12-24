@@ -12,7 +12,6 @@ use n5s\HttpCli\RequestOptions;
 use n5s\HttpCli\RequestOptionsBuilder;
 use n5s\HttpCli\UnsupportedFeatureException;
 use Psr\Http\Message\StreamInterface;
-use SplObjectStorage;
 
 /**
  * Comprehensive adapter that transforms Guzzle options TO unified RequestOptions
@@ -120,7 +119,6 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
         $this->validateOptions($libraryOptions);
 
         $builder = RequestOptions::create();
-        $processedOptions = new SplObjectStorage();
         $extras = [];
 
         foreach ($libraryOptions as $optionName => $optionValue) {
@@ -131,9 +129,6 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
             if (isset(self::OPTION_HANDLERS[$optionName])) {
                 $handler = self::OPTION_HANDLERS[$optionName];
                 $this->{$handler}($builder, $optionValue, $optionName);
-                $processedOptions->attach((object) [
-                    'name' => $optionName,
-                ]);
             } elseif (in_array($optionName, self::CALLBACK_OPTIONS, true)) {
                 // Store callback options in extras for advanced users
                 $extras["guzzle_{$optionName}"] = $optionValue;
