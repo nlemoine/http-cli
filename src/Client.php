@@ -217,10 +217,17 @@ final class Client
             $request->headers->set('User-Agent', $options->userAgent);
         }
 
-        // Apply cookies if provided
-        if (! empty($options->cookies)) {
-            $request->cookies->add($options->cookies);
+        // Apply cookies: those of the options come first, because PHP keeps the first value of a name
+        $cookieHeader = implode('; ', array_filter([
+            self::buildCookieHeader($options->cookies),
+            $request->headers->get('Cookie') ?? '',
+        ], static fn (string $header): bool => $header !== ''));
+
+        if ($cookieHeader !== '') {
+            $request->headers->set('Cookie', $cookieHeader);
         }
+
+        $request->cookies->replace(self::parseCookieHeader($cookieHeader));
 
         // Merge query parameters from options if provided
         // RequestOptions query params override URL query params for duplicate keys
@@ -582,6 +589,57 @@ final class Client
         }
 
         return $globals;
+    }
+
+    /**
+     * @param array<mixed> $cookies Values not encoded, as the script gets them in $_COOKIE
+     */
+    private static function buildCookieHeader(array $cookies): string
+    {
+        $query = http_build_query($cookies, '', '&', PHP_QUERY_RFC3986);
+
+        // Neither null nor an empty array has a value to send
+        if ($query === '') {
+            return '';
+        }
+
+        return implode('; ', array_map(static function (string $pair): string {
+            [$name, $value] = explode('=', $pair, 2) + ['', ''];
+
+            // PHP decodes the values of the cookies, not their names
+            return rawurldecode($name) . '=' . $value;
+        }, explode('&', $query)));
+    }
+
+    /**
+     * Read a Cookie header like PHP does to fill $_COOKIE.
+     *
+     * @return array<mixed>
+     */
+    private static function parseCookieHeader(string $header): array
+    {
+        $pairs = [];
+        $knownNames = [];
+
+        foreach (explode(';', $header) as $cookie) {
+            [$name, $value] = explode('=', ltrim($cookie, " \t\n\r\v\f"), 2) + ['', ''];
+            // parse_str() changes the names as PHP does for cookies, but it also decodes them, and "+" in the values
+            $pair = rawurlencode($name) . '=' . rawurlencode(rawurldecode($value));
+            parse_str($pair, $parsed);
+            $key = array_key_first($parsed);
+
+            // PHP keeps the first value of a repeated name, except inside an array
+            if ($key === null || (isset($knownNames[$key]) && ! is_array($parsed[$key]))) {
+                continue;
+            }
+
+            $knownNames[$key] = true;
+            $pairs[] = $pair;
+        }
+
+        parse_str(implode('&', $pairs), $cookies);
+
+        return $cookies;
     }
 
     /**

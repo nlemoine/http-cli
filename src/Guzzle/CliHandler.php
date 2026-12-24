@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Guzzle;
 
+use GuzzleHttp\Cookie\CookieJarInterface;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Exception\ResponseException;
@@ -122,6 +123,16 @@ class CliHandler
      */
     private function createResponse(RequestInterface $request, array $options, ?float $startTime): PromiseInterface
     {
+        if (($options[RequestOptions::COOKIES] ?? null) instanceof CookieJarInterface) {
+            // The jar chooses the cookies for this URL. GuzzleHttp\Client has already asked it with its middleware, the
+            // header is there when a cookie was found. Asked again for a handler used without this middleware.
+            if (! $request->hasHeader('Cookie')) {
+                $request = $options[RequestOptions::COOKIES]->withCookieHeader($request);
+            }
+
+            unset($options[RequestOptions::COOKIES]);
+        }
+
         // Merge request data with options
         $guzzleOptions = $this->mergeRequestWithOptions($request, $options);
 

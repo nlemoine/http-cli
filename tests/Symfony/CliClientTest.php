@@ -323,6 +323,28 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('john', $body['user']);
     }
 
+    public function testCookieHeaderIsReadLikePhpDoes(): void
+    {
+        $this->createTestFile('cookies', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"] ?? null]);');
+
+        $response = $this->createClient('cookies.php')->request('GET', 'http://localhost/cookies.php', [
+            'headers' => [
+                'cookie' => 'user=john%7Cdoe%2541; user=second; a.b[c]=1; flag',
+            ],
+        ]);
+
+        $this->assertSame([
+            [
+                'user' => 'john|doe%41',
+                'a_b' => [
+                    'c' => '1',
+                ],
+                'flag' => '',
+            ],
+            'user=john%7Cdoe%2541; user=second; a.b[c]=1; flag',
+        ], $response->toArray());
+    }
+
     public function testCookiesOfTheScriptAreInTheHeaders(): void
     {
         $this->createTestFile('login', '<?php setcookie("user", "john doe", 0, "/"); setcookie("theme", "dark"); session_name("app"); session_id("chosen"); session_start(["cookie_httponly" => true, "cookie_samesite" => "Lax"]);');

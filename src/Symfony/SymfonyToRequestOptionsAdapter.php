@@ -128,14 +128,12 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
 
     /**
      * Handle headers - supports both key-value arrays and indexed arrays with "Name: Value" strings
-     * Also extracts Cookie header and sets cookies separately
      *
      * @param array<int|string, string|list<string>> $value Headers in indexed or key-value format
      */
     private function handleHeaders(RequestOptionsBuilder $builder, array $value): void
     {
         $normalizedHeaders = [];
-        $cookieString = null;
 
         foreach ($value as $key => $headerValue) {
             if (is_int($key) && is_string($headerValue)) {
@@ -144,20 +142,12 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
                 if ($colonPos !== false) {
                     $name = trim(substr($headerValue, 0, $colonPos));
                     $val = trim(substr($headerValue, $colonPos + 1));
-
-                    // Extract Cookie header for separate handling
-                    if (strcasecmp($name, 'Cookie') === 0) {
-                        $cookieString = $val;
-                    } else {
-                        $normalizedHeaders[$name] = $val;
-                    }
+                    $normalizedHeaders[$name] = $val;
                 }
             } elseif (is_string($key)) {
                 // Key-value format: ["X-Test" => "value"] or ["X-Test" => ["value1", "value2"]]
-                if (strcasecmp($key, 'Cookie') === 0) {
-                    $cookieString = is_array($headerValue) ? implode('; ', $headerValue) : (string) $headerValue;
-                } elseif (is_array($headerValue)) {
-                    $normalizedHeaders[$key] = implode(', ', $headerValue);
+                if (is_array($headerValue)) {
+                    $normalizedHeaders[$key] = implode(strcasecmp($key, 'Cookie') === 0 ? '; ' : ', ', $headerValue);
                 } else {
                     $normalizedHeaders[$key] = (string) $headerValue;
                 }
@@ -167,41 +157,6 @@ final class SymfonyToRequestOptionsAdapter implements OptionsAdapterInterface
         if (! empty($normalizedHeaders)) {
             $builder->headers($normalizedHeaders);
         }
-
-        // Parse Cookie header into cookies array
-        if ($cookieString !== null) {
-            $cookies = $this->parseCookieString($cookieString);
-            if (! empty($cookies)) {
-                $builder->cookies($cookies);
-            }
-        }
-    }
-
-    /**
-     * Parse cookie string (e.g., "name=value; other=val2") into array
-     *
-     * @return array<string, string> Cookies as name => value pairs
-     */
-    private function parseCookieString(string $cookieString): array
-    {
-        $cookies = [];
-        $pairs = explode(';', $cookieString);
-
-        foreach ($pairs as $pair) {
-            $pair = trim($pair);
-            if ($pair === '') {
-                continue;
-            }
-
-            $eqPos = strpos($pair, '=');
-            if ($eqPos !== false) {
-                $name = trim(substr($pair, 0, $eqPos));
-                $value = trim(substr($pair, $eqPos + 1));
-                $cookies[$name] = $value;
-            }
-        }
-
-        return $cookies;
     }
 
     /**

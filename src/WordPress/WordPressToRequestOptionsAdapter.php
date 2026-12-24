@@ -157,7 +157,8 @@ final class WordPressToRequestOptionsAdapter implements OptionsAdapterInterface
             $cookies = [];
             foreach ($value as $cookie) {
                 /** @var Cookie $cookie */
-                $cookies[$cookie->name] = $cookie->value;
+                // As the script encoded it, while RequestOptions takes the decoded value
+                $cookies[$cookie->name] = rawurldecode($cookie->value);
             }
             if (! empty($cookies)) {
                 $builder->cookies($cookies);

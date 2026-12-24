@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Guzzle;
 
+use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Cookie\SetCookie;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Exception\ResponseException;
@@ -604,6 +606,38 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $body = json_decode((string) $response->getBody(), true);
         $this->assertEquals('abc123', $body['session_id']);
         $this->assertEquals('john', $body['user']);
+    }
+
+    /**
+     * Without the middleware of GuzzleHttp\Client, which asks the jar before.
+     */
+    public function testOnlyTheCookiesOfTheJarForThisUrlAreSent(): void
+    {
+        $this->createTestFile('cookies', '<?php echo json_encode([$_COOKIE, $_SERVER["HTTP_COOKIE"]]);');
+        $handler = $this->createHandler('cookies.php');
+        $options = [
+            RequestOptions::COOKIES => new CookieJar(false, [
+                new SetCookie([
+                    'Name' => 'a',
+                    'Value' => 'x%20y',
+                    'Domain' => 'localhost',
+                ]),
+                new SetCookie([
+                    'Name' => 'b',
+                    'Value' => '1',
+                    'Domain' => 'other.example',
+                ]),
+            ]),
+        ];
+
+        $response = ($handler)(new Request('GET', 'http://localhost/cookies.php'), $options)->wait();
+        $this->assertSame('[{"a":"x y"},"a=x%20y"]', (string) $response->getBody());
+
+        // The header is already the choice of the jar
+        $response = ($handler)(new Request('GET', 'http://localhost/cookies.php', [
+            'Cookie' => 'c=1',
+        ]), $options)->wait();
+        $this->assertSame('[{"c":"1"},"c=1"]', (string) $response->getBody());
     }
 
     // Timeout Tests

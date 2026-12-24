@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Guzzle;
 
+use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Cookie\CookieJarInterface;
 use GuzzleHttp\Cookie\SetCookie;
 use GuzzleHttp\Psr7\Utils;
@@ -475,6 +476,23 @@ final class GuzzleToRequestOptionsAdapterTest extends TestCase
 
         $this->assertTrue($result->extras['guzzle_internal_debug']);
         $this->assertSame(1000, $result->extras['guzzle_internal_delay']);
+    }
+
+    public function testTransformCookieJarDecodesTheValues(): void
+    {
+        $result = $this->adapter->transform([
+            'cookies' => new CookieJar(false, [
+                new SetCookie([
+                    'Name' => 'a',
+                    'Value' => 'x%20y+z',
+                    'Domain' => 'localhost',
+                ]),
+            ]),
+        ]);
+
+        $this->assertSame([
+            'a' => 'x y+z',
+        ], $result->cookies);
     }
 
     public function testTransformCookiesWithBooleanTrue(): void

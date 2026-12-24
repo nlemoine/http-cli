@@ -195,7 +195,7 @@ class SymfonyToRequestOptionsAdapterTest extends TestCase
         $this->assertSame('b', $result->headers['X-A']);
     }
 
-    public function testTransformLowercaseCookieHeaderBecomesCookies(): void
+    public function testTransformCookieHeaderStaysAHeader(): void
     {
         $result = $this->adapter->transform([
             'headers' => [
@@ -204,10 +204,24 @@ class SymfonyToRequestOptionsAdapterTest extends TestCase
         ]);
 
         $this->assertSame([
-            'a' => '1',
-            'b' => '2',
-        ], $result->cookies);
-        $this->assertArrayNotHasKey('cookie', $result->headers);
+            'cookie' => 'a = 1; b=2',
+        ], $result->headers);
+        $this->assertSame([], $result->cookies);
+    }
+
+    public function testTransformSeveralCookieHeaders(): void
+    {
+        $result = $this->adapter->transform([
+            'headers' => [
+                'Cookie' => ['a=1', 'b=2'],
+                'X-A' => ['1', '2'],
+            ],
+        ]);
+
+        $this->assertSame([
+            'Cookie' => 'a=1; b=2',
+            'X-A' => '1, 2',
+        ], $result->headers);
     }
 
     // JSON Tests

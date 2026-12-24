@@ -447,7 +447,8 @@ final readonly class GuzzleToRequestOptionsAdapter implements OptionsAdapterInte
             foreach ($value as $cookie) {
                 $cookieValue = $cookie->getValue();
                 if ($cookieValue !== null) {
-                    $cookies[$cookie->getName()] = $cookieValue;
+                    // As the script encoded it, while RequestOptions takes the decoded value
+                    $cookies[$cookie->getName()] = rawurldecode($cookieValue);
                 }
             }
             if (! empty($cookies)) {
