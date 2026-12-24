@@ -109,7 +109,8 @@ final class ClientWorkingDirectoryTest extends AbstractHttpCliTestCase
         $response = (new Client($documentRoot))->request('GET', 'http://localhost/admin/index.php');
 
         $expectedRoot = realpath($this->testDocumentRoot);
-        $this->assertSame("{$expectedRoot}/admin\n{$expectedRoot}\n{$expectedRoot}/admin/index.php", $response->getContent());
+        $expectedDirectory = realpath($this->testDocumentRoot . '/admin');
+        $this->assertSame("{$expectedDirectory}\n{$expectedRoot}\n{$expectedRoot}/admin/index.php", $response->getContent());
     }
 
     public function testTheRootOfTheSystemIsNotTheCurrentDirectory(): void
