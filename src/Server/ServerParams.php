@@ -9,7 +9,8 @@ use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\Url;
 
 /**
- * The $_SERVER entries that a web server takes from its configuration and from the script it found.
+ * The $_SERVER entries that a web server takes from its configuration and from the script it found. REQUEST_URI and
+ * QUERY_STRING are not here: the server that receives the request gives them.
  *
  * @internal
  */
@@ -36,13 +37,10 @@ final class ServerParams
         array $requestParams = [],
     ): array {
         $url = Url::parse($request->url);
-        $target = $request->getRequestTarget();
         $hasPathInfo = $script->pathInfo !== '';
 
         return array_replace([
             'REQUEST_METHOD' => $request->method,
-            'REQUEST_URI' => $target,
-            'QUERY_STRING' => explode('?', $target, 2)[1] ?? '',
             'REQUEST_SCHEME' => $url->scheme,
             'HTTPS' => $url->scheme === 'https' ? 'on' : null,
             // Apache removes the dot of a fully qualified name too
