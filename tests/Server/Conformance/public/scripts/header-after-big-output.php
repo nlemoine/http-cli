@@ -1,0 +1,1 @@
+<?php ini_set("display_errors", "0"); echo str_repeat("x", 9000); header("X-Late: 1"); echo headers_sent() ? "SENT" : "NOTSENT";

@@ -1,0 +1,1 @@
+<?php header("Content-Type: application/octet-stream"); echo implode("", array_map("chr", range(0, 255))), "\r\n\r\n", str_repeat("\x00", 10);

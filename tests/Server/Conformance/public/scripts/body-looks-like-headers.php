@@ -1,0 +1,1 @@
+<?php echo "Status: 404 Not Found\r\nX-Forged: 1\r\n\r\nfake body";

@@ -1,0 +1,1 @@
+<?php http_response_code(201); header("Location: /created/1"); echo http_response_code();

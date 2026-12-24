@@ -1,0 +1,1 @@
+<?php $f = fopen("php://stdout", "w"); fwrite($f, "Status: 418 Teapot\r\nX-Forged: 1\r\n\r\nRAW"); fclose($f); echo "real body";

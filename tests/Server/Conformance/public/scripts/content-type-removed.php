@@ -1,0 +1,1 @@
+<?php header("Content-Type: text/plain"); header_remove("Content-Type"); echo "x";

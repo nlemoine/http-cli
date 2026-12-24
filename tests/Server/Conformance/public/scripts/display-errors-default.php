@@ -1,0 +1,1 @@
+<?php echo ini_get("display_errors"), "|", ini_get("html_errors"), "|", ini_get("output_buffering"), "|", ini_get("max_execution_time"), "|", ini_get("implicit_flush"), "|", ini_get("register_argc_argv");

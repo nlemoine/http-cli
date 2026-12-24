@@ -1,0 +1,1 @@
+<?php session_set_cookie_params(["lifetime" => 3600, "path" => "/app", "secure" => true, "httponly" => true, "samesite" => "Lax"]); session_start(); $_SESSION["u"] = 1; session_regenerate_id(true); $_SESSION["v"] = 2; echo "ok";

@@ -1,0 +1,1 @@
+<?php ini_set("display_errors", "0"); http_response_code(404); throw new RuntimeException("boom");

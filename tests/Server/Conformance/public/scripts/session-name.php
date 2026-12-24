@@ -1,0 +1,1 @@
+<?php session_name("MYSESS"); session_start(); $_SESSION["x"] = 1; echo session_name(), "|", strlen(session_id()) > 10 ? "id" : "noid";

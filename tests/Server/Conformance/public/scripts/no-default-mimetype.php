@@ -1,0 +1,1 @@
+<?php ini_set("default_mimetype", ""); echo "x";

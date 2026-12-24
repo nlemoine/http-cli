@@ -1,0 +1,1 @@
+<?php ob_start(); $f = fopen("php://output", "w"); fwrite($f, "ABC"); fclose($f); $x = ob_get_clean(); echo "captured:", strlen($x);

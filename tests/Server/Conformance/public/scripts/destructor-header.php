@@ -1,0 +1,1 @@
+<?php class D { function __destruct() { header("X-Destructor: 1"); } } $d = new D(); echo "x";

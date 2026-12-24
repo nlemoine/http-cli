@@ -1,0 +1,1 @@
+<?php echo is_int($_SERVER["REQUEST_TIME"] ?? null) ? "int" : gettype($_SERVER["REQUEST_TIME"] ?? null), "|", is_float($_SERVER["REQUEST_TIME_FLOAT"] ?? null) ? "float" : gettype($_SERVER["REQUEST_TIME_FLOAT"] ?? null), "|", isset($_SERVER["argv"]) ? "argv" : "noargv", "|", isset($_SERVER["DOCUMENT_ROOT"]) ? "docroot" : "nodocroot";

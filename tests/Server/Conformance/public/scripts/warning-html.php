@@ -1,0 +1,1 @@
+<?php ini_set("display_errors", "1"); echo $undefined_variable_xyz; echo "after";

@@ -1,0 +1,1 @@
+<?php echo "a"; flush(); ini_set("display_errors", "0"); http_response_code(500); echo http_response_code();

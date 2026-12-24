@@ -1,0 +1,1 @@
+<?php echo php_sapi_name() === PHP_SAPI ? "same" : "different:" . php_sapi_name() . "/" . PHP_SAPI;
