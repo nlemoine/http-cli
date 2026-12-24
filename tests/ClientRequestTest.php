@@ -8,6 +8,7 @@ use n5s\HttpCli\Client;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Request\RequestOptions;
 use n5s\HttpCli\Request\RequestOptionsBuilder;
+use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 class ClientRequestTest extends AbstractHttpCliTestCase
@@ -160,7 +161,8 @@ class ClientRequestTest extends AbstractHttpCliTestCase
             echo "Content with headers";
         ');
 
-        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/headers.php');
+        $client = new Client($this->testDocumentRoot, server: new BuiltInServer(phpOptions: ['-d', 'expose_php=0']));
+        $response = $client->request('GET', 'http://localhost/headers.php');
 
         $this->assertSame(201, $response->getStatusCode());
         $this->assertSame([
@@ -433,6 +435,6 @@ class ClientRequestTest extends AbstractHttpCliTestCase
         $missing = $client->request('HEAD', 'http://localhost/missing.php');
 
         $this->assertSame(['text', 'OK', []], [$file->getContent(), $file->getReasonPhrase(), $file->getSession()]);
-        $this->assertSame(["File not found.\n", 'Not Found', []], [$missing->getContent(), $missing->getReasonPhrase(), $missing->getSession()]);
+        $this->assertSame(['', 'Not Found', []], [$missing->getContent(), $missing->getReasonPhrase(), $missing->getSession()]);
     }
 }

@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Server;
 
 use BadMethodCallException;
 use FilesystemIterator;
+use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
@@ -13,6 +14,7 @@ use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use stdClass;
 use Symfony\Component\Process\Exception\ExceptionInterface;
+use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 use Throwable;
 use UnexpectedValueException;
@@ -21,10 +23,10 @@ use WeakReference;
 /**
  * Runs each script with its own `php -S`, which listens on a port of 127.0.0.1 and ends after one request.
  *
+ * Its constructor is public API, its methods are internal: a user chooses a server for a client, he doesn't write one.
+ *
  * Nothing is left when the current process ends, even with a fatal error. Only a signal that kills it leaves the servers
  * that have not received their request yet, and the private directory.
- *
- * @internal
  */
 final class BuiltInServer implements ServerInterface
 {
@@ -77,22 +79,35 @@ final class BuiltInServer implements ServerInterface
     private bool $isShutDown = false;
 
     /**
-     * @param list<string> $phpOptions Arguments for the PHP binary, they win over the ones set here. Not -q: the script
-     *                                 would send no headers.
+     * @param string|null $phpExecutable PHP 8.3 at least. Null finds the one of the current process, at the first request. A
+     *                                   relative path with a separator starts from the document root of the request.
+     * @param list<string> $phpOptions Arguments for the PHP binary, such as ['-d', 'memory_limit=256M']. They win over the
+     *                                 ones set here. Not -q: the script would send no headers.
      * @param array<string, string|false> $env Environment variables of PHP, on top of the ones of the current process.
      *                                         False removes one.
      */
     public function __construct(
-        private readonly string $documentRoot,
-        private readonly string $phpExecutable,
+        private ?string $phpExecutable = null,
         private readonly array $phpOptions = [],
         private readonly array $env = [],
     ) {
+        if ($phpExecutable === '') {
+            throw new InvalidArgumentException('The PHP executable must not be empty.');
+        }
     }
 
     public function __destruct()
     {
         $this->shutdown();
+    }
+
+    /**
+     * A clone has the same parameters, but neither the requests nor the files of the original.
+     */
+    public function __clone()
+    {
+        $this->requests = [];
+        $this->directory = null;
     }
 
     /**
@@ -111,14 +126,17 @@ final class BuiltInServer implements ServerInterface
         throw new BadMethodCallException('Cannot unserialize ' . self::class);
     }
 
-    public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
+    /**
+     * @internal
+     */
+    public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
         $secret = bin2hex(random_bytes(16));
         $connection = new Connection($request, $secret, $options);
         $id = spl_object_id($connection);
-        $session = $options->session === null ? null : [$options->session, serialize($options->session)];
+        $session = $options->session === null ? null : [$options->session, self::serialize($options->session)];
         $directory = $this->getDirectory() . DIRECTORY_SEPARATOR . bin2hex(random_bytes(8));
-        $process = new Process($this->getCommand($directory), $this->documentRoot, [
+        $process = new Process($this->getCommand($directory, $documentRoot), $documentRoot, [
             // The server would start that many processes
             'PHP_CLI_SERVER_WORKERS' => false,
         ] + $this->env, timeout: null);
@@ -132,9 +150,11 @@ final class BuiltInServer implements ServerInterface
             'processId' => self::getProcessId(),
             'secret' => $secret,
             'directory' => $directory,
-            'context' => serialize([
+            'context' => self::serialize([
                 'secret' => $secret,
                 'script' => $script->realPath,
+                // The one of the link when the script is a symbolic link, as for the other servers
+                'directory' => dirname($documentRoot . $script->scriptName),
                 'server' => $serverParams,
                 'session' => $session === null ? null : self::getSessionFile($directory),
             ]),
@@ -155,6 +175,9 @@ final class BuiltInServer implements ServerInterface
         return $connection;
     }
 
+    /**
+     * @internal
+     */
     public function select(float $timeout): void
     {
         $this->hasOutput = false;
@@ -220,6 +243,9 @@ final class BuiltInServer implements ServerInterface
         @stream_select($read, $write, $except, 0, $wait);
     }
 
+    /**
+     * @internal
+     */
     public function stop(Connection $connection): void
     {
         $id = spl_object_id($connection);
@@ -454,16 +480,7 @@ final class BuiltInServer implements ServerInterface
         ['connection' => $connection, 'process' => $process, 'directory' => $directory] = $this->requests[$id];
         $process->stop(self::STOP_TIMEOUT);
         $errorOutput = $this->getErrorOutput($id, true);
-        $session = null;
-
-        if ($exception === null) {
-            try {
-                $session = $this->readSession($id);
-            } catch (TransportException $e) {
-                $exception = $e;
-            }
-        }
-
+        $session = $exception === null ? $this->readSession($id) : null;
         unset($this->requests[$id]);
         self::removeDirectory($directory);
         $connection->close($errorOutput, $session, $exception);
@@ -496,11 +513,9 @@ final class BuiltInServer implements ServerInterface
             'allowed_classes' => [stdClass::class],
         ]);
 
-        if (! is_array($data)) {
-            throw new TransportException('PHP gave no valid session back.');
-        }
-
-        return $data;
+        // An enum that the calling process can't load makes the whole session unreadable. The page itself is fine, so the
+        // response is kept.
+        return is_array($data) ? $data : [];
     }
 
     /**
@@ -524,7 +539,7 @@ final class BuiltInServer implements ServerInterface
     /**
      * @return list<string>
      */
-    private function getCommand(string $directory): array
+    private function getCommand(string $directory, string $documentRoot): array
     {
         $sessionPath = $this->getDirectory() . DIRECTORY_SEPARATOR . 'sessions';
         // PHP looks for a depth and a mode before the first ones, these are the default values
@@ -541,13 +556,18 @@ final class BuiltInServer implements ServerInterface
         ];
 
         return [
-            $this->phpExecutable,
+            $this->getPhpExecutable(),
             ...array_merge(...array_map(static fn (string $option): array => ['-d', $option], $options)),
             ...$this->phpOptions,
             '-S', '127.0.0.1:0',
-            '-t', $this->documentRoot,
+            '-t', $documentRoot,
             dirname(__DIR__) . DIRECTORY_SEPARATOR . 'Runtime' . DIRECTORY_SEPARATOR . 'router.php',
         ];
+    }
+
+    private function getPhpExecutable(): string
+    {
+        return $this->phpExecutable ??= (new PhpExecutableFinder())->find() ?: throw new ConnectException('Could not find the PHP binary.');
     }
 
     /**
@@ -632,6 +652,19 @@ final class BuiltInServer implements ServerInterface
         if ($this->directory !== null && self::getProcessId() === $this->processId) {
             self::removeDirectory($this->directory);
             $this->directory = null;
+        }
+    }
+
+    /**
+     * @param array<mixed> $data
+     * @throws InvalidArgumentException When it holds a closure for example
+     */
+    private static function serialize(array $data): string
+    {
+        try {
+            return serialize($data);
+        } catch (Throwable $e) {
+            throw new InvalidArgumentException($e->getMessage(), 0, $e);
         }
     }
 

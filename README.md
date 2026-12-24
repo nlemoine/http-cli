@@ -8,7 +8,7 @@
 
 Serverless HTTP client - make requests to PHP scripts on the CLI.
 
-This library lets you make HTTP requests to PHP applications without running a web server. Instead of Apache or nginx, it executes your PHP scripts directly via the command line while emulating the full HTTP environment (`$_GET`, `$_POST`, `$_SERVER`, `$_SESSION`, headers, cookies, etc.).
+This library lets you make HTTP requests to PHP applications without running a web server. There is no Apache or nginx to install, configure or start: PHP runs your script for the time of the request, and reads the request itself (`$_GET`, `$_POST`, `$_FILES`, `$_SERVER`, sessions, headers, cookies, etc.).
 
 Perfect for testing, CI pipelines, unreleased deployment or any scenario where spinning up a web server is overkill or not possible.
 
@@ -49,12 +49,12 @@ $response = $client->request('POST', '/login',
 
 When you make a request, the library:
 
-1. Spawns a PHP CLI process targeting your script
-2. Injects a bootstrap that populates `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_SERVER`, `$_ENV`, `$_REQUEST` and `$_SESSION`
-3. Provides polyfills for specific HTTP context functions: `header()`, `headers_sent()`, `http_response_code()`, etc.
-4. Captures the output and headers, returning a `Response` object
+1. Finds the script that the URL names in your document root, or takes your front controller
+2. Starts the built-in server of PHP (`php -S`) on a free port of `127.0.0.1`, for this request only
+3. Sends the request to it: PHP fills the superglobals, parses the forms and the uploads, and runs your script as it does behind a web server
+4. Reads the response, stops PHP and gives you a `Response` object
 
-Your PHP scripts run exactly as they would under a web server, but without one.
+Another program of the machine that connects to this port gets a `403`.
 
 ## Framework Adapters
 
@@ -101,8 +101,6 @@ $responses = Utils::unwrap([
 
 As with the cURL handler of Guzzle, the requests only start and progress while you wait for one of them. Wait for the promises you create, or `cancel()` them, which stops PHP. PHP gives up a large response that nobody reads for ten seconds, and its request fails.
 
-The script runs with the built-in server of PHP, and the handler gets the request as Guzzle has built it. The `globalsHandler` of the client is not called: use its `serverParams` and `env` instead.
-
 A `timeout` throws what Guzzle throws over HTTP: a `ConnectException` with Guzzle 7. With Guzzle 8, it is a `NetworkTimeoutException` before the headers of the response, and a `ResponseTimeoutException` after them. A `ConnectException` then means that the script has not run, because PHP could not start. With Guzzle 8, a failure that carries a response (such as an exception thrown in `on_headers`) is a `ResponseException`: catch that class to call `getResponse()`.
 
 ### Symfony HttpClient
@@ -123,7 +121,7 @@ $response = $client->request('GET', '/api/users');
 $data = $response->toArray();
 ```
 
-The client behaves as the ones of Symfony: `request()` doesn't wait for the script, several requests run at the same time, and the errors come when the response is read. The body comes in one chunk, once the script is over. PHP reads the request itself, with its built-in server: a form or a `multipart/form-data` body fills `$_POST` and `$_FILES`.
+The client behaves as the ones of Symfony: `request()` doesn't wait for the script, several requests run at the same time, and the errors come when the response is read. The body comes in one chunk, once the script is over.
 
 ### WordPress Requests
 
@@ -188,33 +186,74 @@ $options = RequestOptions::create()
 
     // Other
     ->query(['page' => 1, 'limit' => 10])
-    ->timeout(30.0)
+    ->session(['user_id' => 42])         // What session_start() finds, see Sessions
+    ->timeout(30.0)                      // Seconds for the whole request, 60 by default, 0 for no limit
     ->build();
 
 $response = $client->request('POST', '/api/endpoint', $options);
 ```
+
+A request has one body: `json()`, `formParams()`, `body()` and `multipart()` replace each other.
+
+The options are turned into an HTTP request, and PHP reads it as any other:
+
+- The script gets strings: `true` is `"1"`, `false` is `"0"` in a form or a query and `""` in a cookie. `null` and empty arrays are left out.
+- `$_POST` and `$_FILES` are filled for a `POST` only. For a `PUT`, a `PATCH` or a `DELETE`, read `php://input`.
+- The limits of your `php.ini` apply: `post_max_size`, `upload_max_filesize`, `max_input_vars`, etc.
+- A header that you set wins over the one the library would send. With another `Content-Type`, PHP doesn't read a form as a form.
+- When the `Cookie` header and `cookies()` have the same name, the script gets the value of `cookies()`.
+
+A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`. When there is no valid response, `request()` throws a `TransportException`, or its child `TimeoutException` when the time is over. Both are in `n5s\HttpCli\Exception`.
+
+### Sessions
+
+The script finds what `session()` gives when it calls `session_start()`, whatever the ID of the request, and `getSession()` gives back what it leaves there:
+
+```php
+$login = $client->request('POST', '/login', $options);
+
+$response = $client->request('GET', '/account',
+    RequestOptions::create()
+        ->session($login->getSession())
+        ->build()
+);
+```
+
+An object of the session is a `__PHP_Incomplete_Class` for you, and the object again for the next script. When the session holds an enum that your process can't load, PHP can't read any of it: `getSession()` gives an empty array.
+
+An application can set its own session handler, as Symfony does. It then keeps its session itself: `session()` is not read, and `getSession()` gives back what you gave. Send the cookie of the session with the next request, as a browser does. The sessions that PHP stores last as long as the server.
+
+The adapters have no such option: PHP keeps the sessions as usual, and the script finds its session again when the request sends the cookie back.
 
 ## Response
 
 ```php
 $response = $client->request('GET', '/api/users');
 
-$response->getStatusCode();  // 200
-$response->getHeaders();     // ['Content-Type: application/json', ...]
-$response->getContent();     // Response body as string
-$response->getSession();     // Session data array
-$response->getProcess();     // Symfony Process instance (for debugging)
+$response->getStatusCode();   // 200
+$response->getReasonPhrase(); // 'OK'
+$response->getHeaders();      // ['Content-Type: application/json', ...]
+$response->getContent();      // Response body as string
+$response->getSession();      // Session data array
+$response->getErrorOutput();  // What PHP and the script wrote to the error output, such as the message of a fatal error
 ```
 
 ## Configuration
 
 ```php
+use n5s\HttpCli\Client;
+use n5s\HttpCli\Server\BuiltInServer;
+
 $client = new Client(
     documentRoot: '/path/to/your/app',   // Required: your app's root directory
-    file: 'index.php',                   // Entry point inside documentRoot (default: index.php)
-    globalsHandler: null,                // GlobalsHandler to customize superglobals
-    phpExecutable: null,                 // PHP binary path (auto-detected)
+    file: 'index.php',                   // Front controller, inside documentRoot (default: index.php)
     staticFiles: null,                   // StaticFiles to serve the files that aren't PHP scripts
+    serverParams: [],                    // Entries of $_SERVER, null removes one
+    server: new BuiltInServer(           // What runs PHP
+        phpExecutable: null,             // PHP binary path (auto-detected)
+        phpOptions: [],                  // Arguments of the PHP binary, such as ['-d', 'memory_limit=512M']
+        env: [],                         // Environment variables of PHP, false removes one
+    ),
     maxHostConnections: 6,               // Requests that can run at the same time
 );
 ```
@@ -223,40 +262,36 @@ $client = new Client(
 
 With Guzzle, Symfony HttpClient and WordPress Requests, a client runs 6 PHP processes at once by default. The other requests wait for their turn, in the order they were started. The wait doesn't count in the timeouts, so you can start as many requests as you want.
 
-Raise `maxHostConnections` when your scripts spend their time waiting (for a database or another site), or when your machine has more than 6 processors. Raise it too when your scripts wait for each other: with a limit of 6, 7 scripts that need each other reach their timeout. Lower it on a small machine, or when your host limits the number of processes. The limit is the one of a `Client`: two clients run up to 12 processes.
+Raise `maxHostConnections` when your scripts spend their time waiting (for a database or another site), or when your machine has more than 6 processors. Raise it too when your scripts wait for each other: with a limit of 6, 7 scripts that need each other reach their timeout. Lower it on a small machine, or when your host limits the number of processes. The limit is the one of a `Client`: two clients run up to 12 processes, unless you give them the same `server`.
 
 No option limits the wait itself. A synchronous request waits for all the ones you have started before it, and scripts that never end block the next requests: give a `timeout` to Guzzle, which has none by default. With Symfony HttpClient, a response that waits follows the `timeout` of the ones that run when it is longer than its own.
 
-### Globals Handler
+### PHP Settings
 
-By default, the child PHP process receives a clean set of superglobals built from the HTTP request only. `$_ENV` is empty, whatever `variables_order` the PHP binary uses. The environment variables of the parent process are still readable with `getenv()`. If your application depends on environment variables from the parent process (e.g. `APP_ENV`, `DATABASE_URL`), you can use the built-in `InheritEnvGlobalsHandler`:
+The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` and `display_errors=0`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
+
+Leave `display_errors` off, as in production: PHP answers a fatal error with a `500` only when it doesn't display it. The message is in `getErrorOutput()`, unless your `error_log` setting sends it elsewhere.
+
+### Environment and `$_SERVER`
+
+PHP inherits the environment of your process, and `env` adds to it: the script reads it with `getenv()`. A variable that your process sets with `putenv()` must be in its `$_ENV` too. `$_ENV` has it too when `variables_order` contains `E`, which is not the case in the `php.ini` files that come with PHP. `$_SERVER` only has the entries of the request, and the ones you give:
 
 ```php
-use n5s\HttpCli\Client;
-use n5s\HttpCli\InheritEnvGlobalsHandler;
-
 $client = new Client(
     documentRoot: '/path/to/your/app',
-    globalsHandler: new InheritEnvGlobalsHandler(),
+    serverParams: ['APP_ENV' => 'test'],
+    server: new BuiltInServer(
+        phpOptions: ['-d', 'variables_order=EGPCS'],
+        env: ['APP_ENV' => 'test'],
+    ),
 );
 ```
 
-This merges the parent's `$_SERVER` and `$_ENV` arrays into the child process. It copies these arrays, not `getenv()`: when the parent runs with `variables_order=GPCS` (the value of the `php.ini` files PHP ships), its `$_ENV` only holds what code put there, a Dotenv loader or PHPUnit `<env>` for example, while `$_SERVER` holds the whole environment in CLI. Request-specific variables take precedence over inherited ones. Variables that describe a request, such as `HTTP_*`, `PHP_AUTH_*`, `HTTPS` or `REMOTE_ADDR`, are never inherited: when the parent process is itself handling a request, under PHP-FPM for example, its headers and credentials don't reach the script.
+`serverParams` wins over the request. Give the variables that your application needs, not the whole `getenv()`: a variable such as `HTTPS` or `SERVER_NAME` would replace the value of the URL, and with PHP-FPM `getenv()` also has the headers of the request that your process answers.
 
-You can also implement the `GlobalsHandler` interface to customize superglobals however you need. The script gets the arrays as the handler leaves them, and only the keys shown in the interface: other keys added to the array are ignored. `$_REQUEST` is the exception: the script's PHP process builds it from `$_GET`, `$_POST` and `$_COOKIE` with its own `request_order`, unless the handler changes `_REQUEST` itself.
+### Sharing a Server
 
-```php
-use n5s\HttpCli\GlobalsHandler;
-
-final class MyGlobalsHandler implements GlobalsHandler
-{
-    public function handle(array &$globals): void
-    {
-        $globals['_SERVER']['APP_ENV'] = 'testing';
-        $globals['_ENV']['CUSTOM_VAR'] = 'value';
-    }
-}
-```
+Several clients can use the same `BuiltInServer`, for example to give each document root its own `Client`. PHP then keeps the sessions of all of them in the same place. A clone of a `Client` uses the same server too, a clone of a `BuiltInServer` is another one with the same parameters. None of them can be serialized.
 
 ### Static Files
 
@@ -390,53 +425,43 @@ The hooks of Requests work, except the ones of its own transports: from `curl.*`
 
 ## Limitations
 
-Running PHP scripts via CLI instead of a web server comes with inherent limitations:
+Running PHP for each request, with its built-in server, comes with some limitations:
 
 ### Not Supported
 
 | Feature | Reason |
 |---------|--------|
-| Persistent connections | Each request spawns a new PHP process |
-| Keep-alive | No connection reuse between requests |
-| HTTP/2, HTTP/3 | CLI execution doesn't use HTTP protocol |
-| WebSockets | Requires persistent connection |
-| Server-Sent Events | Requires streaming connection |
+| Persistent connections, keep-alive | Each request starts a new PHP process |
+| HTTP/2, HTTP/3, WebSockets | The built-in server of PHP doesn't have them |
 | Real SSL/TLS | No actual HTTPS handshake (URLs are parsed, not connected) |
-| Output streaming | Response is captured after script completes. With Guzzle, `sink`, `on_headers` and `progress` get it while the script runs |
+| Output streaming, Server-Sent Events | You get the response once the script is over. With Guzzle, `sink`, `on_headers` and `progress` get it while the script runs |
 | `fastcgi_finish_request()` | FPM-specific function |
-| APCu user cache | Not shared between CLI processes |
-| OPcache benefits | Each process starts fresh |
+| APCu user cache, OPcache | Each process starts fresh |
 
 ### Behavioral Differences
 
-With Guzzle, Symfony HttpClient and WordPress Requests, PHP itself reads the request and sends the response, through its built-in server. The lines below about forms, uploads, cookies, sessions, `Content-Type`, `php://input` and `filter_input()` are for `Client::request()`.
-
 - **Script resolution**: The path of the URL decides which script runs:
-    - `/page.php`, or `/page.php/`, runs this file of the document root.
+    - `/page.php` runs this file of the document root, and `/page.php/a/b` too, with `/a/b` in `$_SERVER['PATH_INFO']`.
     - `/admin/` runs `admin/index.php` if there is one, even when your front controller has a route for `/admin/`.
-    - Any other path runs `file`, `/` and `/admin` included, unless it is a static file and [static files](#static-files) are enabled.
+    - Any other path runs `file`, `/` and `/admin` included, unless it is a static file and [static files](#static-files) are enabled. With `file: null`, `/` runs `index.php`, and the other ones give a `404`.
 
-    The script must be a file inside the document root, symbolic links included. Otherwise, or if it doesn't exist, the client returns a `404` without starting PHP, and `getProcess()` returns a process that was never started. The `index.php` of a directory is the exception: `file` gets the request instead.
+    The path is decoded first: `/%61dmin/` is `/admin/`. The script must be a file inside the document root, symbolic links included. If it is not, or if it doesn't exist, the client returns a `404` without starting PHP. A script that can't be read gives a `403`.
 - **Host**: The host of the URL only fills `$_SERVER`, every request is answered from your document root. When the HTTP client follows a redirect to another site, that site is never contacted, your document root answers instead. Guzzle and WordPress Requests follow redirects, and so do Symfony's `HttpBrowser` and decorators such as `NoPrivateNetworkHttpClient`.
 - **WordPress Requests without `blocking`**: With `'blocking' => false`, as WordPress does for `wp-cron.php`, Requests doesn't want the response. The script still runs to its end before the call returns, because PHP stops with the request. The `timeout` option is ignored, the limit is 60 seconds. If the script fails or takes longer, the caller is not told. An exception is only thrown when PHP can't start or refuses the request.
 - **Many requests at once**: A client runs `maxHostConnections` PHP processes at the same time, 6 by default, and the other requests [wait for their turn](#requests-at-the-same-time). This wait doesn't count in `timeout`, nor in the `max_duration` of Symfony HttpClient. The clients that use cURL count it. The request that follows a redirect or a retry waits for its turn again. A request whose callback runs (`on_headers` of Guzzle for example) doesn't count in the limit, so the callback can send other requests.
 - **Redirects with Symfony HttpClient**: They are followed on the same host only. `http` and `https` with their default ports are the same host, another port or a subdomain such as `www.` is not. The other redirects are not followed: the response is the `3xx` one, and `getInfo('redirect_url')` gives the target.
 - **Responses of Symfony HttpClient**: `stream()` gives nothing before the end of the script, and the whole body is kept in memory, even with `'buffer' => false`. If the script fails after its headers, you get the exception but not the status. A response that is destroyed without being read waits for the end of the script, not only for its headers. The ones you still have when your process ends are waited for too. Call `cancel()` to stop PHP.
 - **Large responses of Symfony HttpClient**: PHP gives up a large response that nobody reads for ten seconds, and the response throws a `TransportExceptionInterface`. Reading any response of the client is enough to receive the others.
-- **Fatal errors**: A script that ends with a fatal error (memory exhausted, syntax error, etc.) returns a `500`, even when `display_errors` is on, where PHP under a web server keeps the `200`. If the script had already set another status, it is kept, except after an uncaught exception, which always returns a `500`.
-- **Shutdown functions and destructors**: A fatal error there returns a `500` too, and a status or a header set there is kept, even if the script has already printed something. A fatal error in an output callback is only detected if the script flushes the buffer itself, not if PHP does it after the destructors. `exit(255)` in a destructor returns a `500`, because it looks like a fatal error.
-- **`Content-Type`**: The client only sees a type sent with `header()`. When PHP sets it internally, as `SoapServer` does, that type is lost and the response says `text/html`. In this case, send it from the script too: `header('Content-Type: text/xml; charset=utf-8')`.
+- **Fatal errors**: A script that ends with a fatal error returns a `500`, as in production, unless it had already set another status or sent its headers. With `display_errors` on, the status stays `200`, as with any web server.
+- **SAPI**: `PHP_SAPI` is `cli-server`. Some front controllers return `false` in this case to let the server send a static file: the response is then a `404` that tells to enable [static files](#static-files).
+- **Response headers**: They are the ones of PHP, `X-Powered-By` included when `expose_php` is on, and with the default type spelled `Content-type`. A repeated header is not joined into one, a `204` and a `304` keep their `Content-type`, and a `Status:` header doesn't change the status.
+- **Request headers**: `getallheaders()` keeps the case you give to the names, and a name with a `_` or a `.` reaches the script. `SERVER_NAME` and `SERVER_PORT` come from the URL, even with another `Host` header.
+- **Included files**: The library has a file that PHP runs before your script. It is the first one of `get_included_files()`, and the last frame of a stack trace. An `auto_prepend_file` runs before it, when `REQUEST_URI` still starts with a random directory.
+- **Limits**: The URL and the headers can't be larger than 80 KB together, and with PHP 8.3 the URL can't be larger than 16 KB. A larger request throws an exception. With PHP 8.6, a body above `post_max_size` gives a `413`. `max_execution_time` applies, unlike on the command line.
+- **Large responses**: PHP gives up a large response that nobody reads for ten seconds. It only concerns the [adapters](#framework-adapters), when your process is busy with something else.
+- **Network**: PHP must be able to listen on `127.0.0.1`, which some containers and sandboxes forbid.
 - **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file. A directory is not resolved to its `index.html`.
-- **Performance**: Process spawning overhead, but no DNS resolution, TCP/SSL handshake, or network latency
-- **`$_SERVER` values**: Some values like `SERVER_SOFTWARE` will differ from Apache/nginx
-- **Forms**: A body given as a string fills `$_POST` for a `POST` with a `Content-Type: application/x-www-form-urlencoded` header only, as PHP does, and `php://input` has it too. PHP's `post_max_size` is not applied. `formParams()` is different: it also fills `$_POST` for a `PUT`, a `PATCH` or a `DELETE`, and `php://input` stays empty.
-- **File uploads**: Multipart parts with a `filename` are written to temp files and populated in `$_FILES`. `is_uploaded_file()` and `move_uploaded_file()` accept these files, and only these, so frameworks can handle them as usual. A part name such as `files[]` is not expanded into nested arrays as a web server would. A body already encoded as `multipart/form-data` is not parsed: the script only finds it in `php://input`, `$_POST` and `$_FILES` stay empty.
-- **Cookies**: `setcookie()` and `setrawcookie()` do what PHP does: same `Set-Cookie` header, and same errors for the names, values and options it refuses, which depend on your PHP version. The messages for a missing argument or a wrong type are a bit different. The script can still call them after it has printed something, like `header()`.
-- **Cookies of the request**: A `Cookie` header and the `cookies()` option both fill `$_COOKIE` and `HTTP_COOKIE`. The header is read as PHP does. Give the values of `cookies()` without encoding them, the library does it. When both have a cookie with the same name, the script gets the one of `cookies()`.
-- **Session handling**: Works but uses an in-memory handler, not file-based persistence. If the session contains an enum that your process can't autoload, `getSession()` returns an empty array.
-- **Session headers**: The session cookie and the cache headers (`session_cache_limiter()`) are those PHP sends, with the name and the parameters of your configuration. As with PHP, there is no session cookie in the response when the request already sent its ID. PHP sends it anyway when the script gives this same ID to `session_id()`, the library does not. Any ID sent in the request is accepted, even with `session.use_strict_mode`, because the session data comes from your code. If the script installs its own handler with `session_set_save_handler()`, the headers are sent when the session starts, but the cookie is not sent again if the script closes the session then starts it again with the same ID.
-- **`php://input`**: Custom stream wrapper provides the request body
-- **`filter_input()`**: `filter_input()`, `filter_input_array()` and `filter_has_var()` read what the PHP CLI process itself received, not the superglobals the library sets. They find nothing for `INPUT_GET`, `INPUT_POST` and `INPUT_COOKIE`, the process environment for `INPUT_ENV` when `variables_order` contains `E`, and the CLI's own values for `INPUT_SERVER`. Read the superglobals instead.
+- **Performance**: Starting PHP for each request takes time, but there is no DNS resolution, TLS handshake or network latency.
 
 ## License
 

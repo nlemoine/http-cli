@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests;
 
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -121,10 +122,15 @@ final class ClientWorkingDirectoryTest extends AbstractHttpCliTestCase
 
     public function testRelativePathToPhpStartsFromTheDocumentRoot(): void
     {
-        $this->createTestFile('admin/index', self::PRINT_DIRECTORY);
-        rename($this->phpWithIni(''), $this->testDocumentRoot . '/php');
+        if (\DIRECTORY_SEPARATOR === '\\') {
+            $this->markTestSkipped('The PHP binary is a shell script');
+        }
 
-        $response = (new Client($this->testDocumentRoot, phpExecutable: './php'))->request('GET', 'http://localhost/admin/index.php');
+        $this->createTestFile('admin/index', self::PRINT_DIRECTORY);
+        file_put_contents($this->testDocumentRoot . '/php', sprintf("#!/bin/sh\nexec %s \"\$@\"\n", escapeshellarg(PHP_BINARY)));
+        chmod($this->testDocumentRoot . '/php', 0755);
+
+        $response = (new Client($this->testDocumentRoot, server: new BuiltInServer('./php')))->request('GET', 'http://localhost/admin/index.php');
 
         $this->assertSame(realpath($this->testDocumentRoot . '/admin'), $response->getContent());
     }

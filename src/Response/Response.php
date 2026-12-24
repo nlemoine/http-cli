@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Response;
 
-use LogicException;
-use Symfony\Component\Process\Process;
-
 final readonly class Response
 {
     /**
@@ -20,7 +17,6 @@ final readonly class Response
         private ?array $session = null,
         private string $errorOutput = '',
         private string $reasonPhrase = '',
-        private ?Process $process = null,
     ) {
     }
 
@@ -29,9 +25,6 @@ final readonly class Response
         return $this->statusCode;
     }
 
-    /**
-     * @return string Empty for a script run by Client::request()
-     */
     public function getReasonPhrase(): string
     {
         return $this->reasonPhrase;
@@ -59,19 +52,10 @@ final readonly class Response
     }
 
     /**
-     * What PHP and the script wrote to the error output, such as the messages of error_log(). Only its last megabyte for
-     * a response of Client::send().
+     * What PHP and the script wrote to the error output, such as the messages of error_log(). Only its last megabyte.
      */
     public function getErrorOutput(): string
     {
         return $this->errorOutput;
-    }
-
-    /**
-     * @throws LogicException When the response doesn't come from Client::request()
-     */
-    public function getProcess(): Process
-    {
-        return $this->process ?? throw new LogicException('Only a response of Client::request() has a process.');
     }
 }

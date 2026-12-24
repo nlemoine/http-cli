@@ -253,6 +253,7 @@ final class RouterTest extends AbstractHttpCliTestCase
             file_put_contents($this->tempDir . '/context', $context ?? serialize([
                 'secret' => self::SECRET,
                 'script' => realpath($this->testDocumentRoot) . '/index.php',
+                'directory' => realpath($this->testDocumentRoot),
                 'server' => [
                     'SCRIPT_NAME' => '/index.php',
                     'PHP_SELF' => '/index.php',

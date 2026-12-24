@@ -6,9 +6,8 @@ namespace n5s\HttpCli\Tests;
 
 use InvalidArgumentException;
 use n5s\HttpCli\Client;
-use n5s\HttpCli\Request\RequestOptionsBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\HttpFoundation\Exception\BadRequestException;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 {
@@ -49,23 +48,23 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     // Request Method Edge Cases
 
-    public function testRequestWithMalformedUrl(): void
+    #[TestWith(['http://[invalid-url'])]
+    #[TestWith(['ftp://localhost/index.php'])]
+    #[TestWith(['index.php'])]
+    public function testRequestWithInvalidUrl(string $url): void
     {
-        $this->expectException(BadRequestException::class);
-        $this->expectExceptionMessage('Invalid URI: Host is malformed.');
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The URL must be a valid http or https URL');
 
-        (new Client($this->testDocumentRoot))->request('GET', 'http://[invalid-url');
+        (new Client($this->testDocumentRoot))->request('GET', $url);
     }
 
     public function testRequestWithUrlContainingNullBytes(): void
     {
-        $this->createTestFile('front', '<?php echo "Front controller";');
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The URL must not contain a CR, LF or NUL character.');
 
-        $response = (new Client($this->testDocumentRoot, 'front.php'))->request('GET', "http://localhost/index.php\0malicious");
-
-        // The path doesn't end with ".php"
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame('Front controller', $response->getContent());
+        (new Client($this->testDocumentRoot))->request('GET', "http://localhost/index.php\0malicious");
     }
 
     public function testRequestWithVeryLongUrl(): void
@@ -93,10 +92,10 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
     }
 
     /**
-     * Refusing a method is up to the web server: PHP hands any value over to the script.
+     * PHP hands any token over to the script.
      */
-    #[DataProvider('invalidHttpMethodProvider')]
-    public function testRequestWithInvalidHttpMethods(string $method): void
+    #[DataProvider('unknownHttpMethodProvider')]
+    public function testRequestWithUnknownHttpMethods(string $method): void
     {
         $this->createTestFile('method', '<?php echo json_encode($_SERVER["REQUEST_METHOD"]);');
 
@@ -106,12 +105,24 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
         $this->assertSame($method, json_decode($response->getContent(), true));
     }
 
-    public static function invalidHttpMethodProvider(): array
+    /**
+     * A method that isn't a token could add a line to the request.
+     */
+    #[TestWith([''])]
+    #[TestWith(['GET POST'])]
+    #[TestWith(["GET / HTTP/1.1\r\nX: "])]
+    public function testRequestWithInvalidHttpMethods(string $method): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid request method');
+
+        (new Client($this->testDocumentRoot))->request($method, 'http://localhost/index.php');
+    }
+
+    public static function unknownHttpMethodProvider(): array
     {
         return [
-            [''],
             ['INVALID_METHOD'],
-            ['GET POST'], // Space in method
             ['G*ET'], // Special characters
             [str_repeat('A', 1000)], // Very long method
         ];
@@ -119,19 +130,10 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
 
     public function testRequestWithFilePathContainingPathTraversal(): void
     {
-        $this->createTestFile('front', '<?php echo json_encode([
-            "script_name" => $_SERVER["SCRIPT_NAME"],
-            "uri" => $_SERVER["REQUEST_URI"],
-        ]);');
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/../../../etc/passwd');
 
-        $response = (new Client($this->testDocumentRoot, 'front.php'))->request('GET', 'http://localhost/../../../etc/passwd');
-
-        // The front controller gets it, like any path that isn't a script
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame([
-            'script_name' => '/front.php',
-            'uri' => '/../../../etc/passwd',
-        ], json_decode($response->getContent(), true));
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame("File not found.\n", $response->getContent());
     }
 
     public function testRequestWithSymlinkToPhpFile(): void
@@ -158,9 +160,6 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
         ], json_decode($response->getContent(), true));
     }
 
-    // Note: globalsHandler feature was removed from Client
-    // Tests for that feature have been removed
-
     // File System Edge Cases
 
     public function testRequestWithFileHavingNoReadPermissions(): void
@@ -177,9 +176,8 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
             chmod($restrictedFile, 0644);
         }
 
-        // PHP answers with a 403, the client with a 500 for now: only what they agree on is checked
-        $this->assertGreaterThanOrEqual(400, $response->getStatusCode());
-        $this->assertStringNotContainsString('Restricted', $response->getContent());
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame("Access denied.\n", $response->getContent());
     }
 
     public function testRequestWithFileInSubdirectoryWithRestrictedPermissions(): void
@@ -201,24 +199,19 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
         $this->assertSame("File not found.\n", $response->getContent());
     }
 
-    // Memory and Resource Edge Cases
-    // Note: testRequestWithVeryLargeGlobalsData was removed as globalsHandler feature no longer exists
-
     // URL Edge Cases
 
     /**
-     * @param array{name: string, port: int, https: ?string} $expectedServer
+     * @param array{name: string, port: string, https: ?string} $expectedServer
      */
     #[DataProvider('edgeCaseUrlProvider')]
-    public function testRequestWithEdgeCaseUrls(string $url, array $expectedServer): void
+    public function testRequestWithEdgeCaseUrls(string $url, array $expectedServer, string $expectedUri = '/edge.php'): void
     {
         $this->createTestFile('edge', '<?php echo json_encode([
             "name" => $_SERVER["SERVER_NAME"],
-            // An integer for now, PHP gives a string
-            "port" => (int) $_SERVER["SERVER_PORT"],
+            "port" => $_SERVER["SERVER_PORT"],
             "https" => $_SERVER["HTTPS"] ?? null,
-            // PHP keeps the "?" of an empty query
-            "uri" => rtrim($_SERVER["REQUEST_URI"], "?"),
+            "uri" => $_SERVER["REQUEST_URI"],
             "query_string" => $_SERVER["QUERY_STRING"],
             "get" => $_GET,
         ]);');
@@ -228,7 +221,7 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame([
             ...$expectedServer,
-            'uri' => '/edge.php',
+            'uri' => $expectedUri,
             'query_string' => '',
             'get' => [],
         ], json_decode($response->getContent(), true));
@@ -238,65 +231,31 @@ class ClientEdgeCasesTest extends AbstractHttpCliTestCase
     {
         $localhost = [
             'name' => 'localhost',
-            'port' => 80,
+            'port' => '80',
             'https' => null,
         ];
 
         return [
             'explicit default port' => ['https://localhost:443/edge.php', [
                 'name' => 'localhost',
-                'port' => 443,
+                'port' => '443',
                 'https' => 'on',
             ]],
             'IP address' => ['http://127.0.0.1/edge.php', [
                 ...$localhost,
                 'name' => '127.0.0.1',
             ]],
-            'empty query' => ['http://localhost/edge.php?', $localhost],
+            'empty query' => ['http://localhost/edge.php?', $localhost, '/edge.php?'],
             'empty fragment' => ['http://localhost/edge.php#', $localhost],
-            // The scheme isn't validated: anything but https is plain HTTP
-            'other scheme' => ['ftp://localhost/edge.php', $localhost],
             'port 0' => ['http://localhost:0/edge.php', [
                 ...$localhost,
-                'port' => 0,
+                'port' => '0',
             ]],
             'highest port' => ['http://localhost:65535/edge.php', [
                 ...$localhost,
-                'port' => 65535,
+                'port' => '65535',
             ]],
         ];
-    }
-
-    // Options Edge Cases
-
-    public function testRequestWithUnknownOptions(): void
-    {
-        $this->createTestFile('extras', '<?php echo json_encode([
-            "get" => $_GET,
-            "post" => $_POST,
-            "cookie" => $_COOKIE,
-            "server" => array_filter(array_keys($_SERVER), fn ($key) => stripos($key, "unknown") !== false),
-        ]);');
-
-        $options = (new RequestOptionsBuilder())
-            ->timeout(30)
-            ->extra('unknown_option', 'value')
-            ->extra('another_unknown', true)
-            ->build();
-
-        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/extras.php?known=1', $options);
-
-        // The client ignores the extras, the script never sees them
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame([
-            'get' => [
-                'known' => '1',
-            ],
-            'post' => [],
-            'cookie' => [],
-            'server' => [],
-        ], json_decode($response->getContent(), true));
-        $this->assertSame(30.0, $response->getProcess()->getTimeout());
     }
 
     private function skipWhenFilePermissionsAreNotEnforced(): void

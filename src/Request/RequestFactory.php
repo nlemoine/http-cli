@@ -158,6 +158,11 @@ final class RequestFactory
         $pairs = [];
 
         foreach ($cookies as $key => $value) {
+            if ($value === null) {
+                // As in a form
+                continue;
+            }
+
             $name = $parent === null ? (string) $key : "{$parent}[{$key}]";
 
             if (is_array($value)) {

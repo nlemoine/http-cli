@@ -17,23 +17,13 @@ final class ArchitectureTest extends TestCase
      * Folders of `src/`, with the other folders and the classes of the root each one can use.
      */
     private const array DEPENDENCIES = [
-        'Bridge' => ['Client', 'Exception', 'OptionsAdapterInterface', 'Request', 'Response', 'UnsupportedFeatureException'],
+        'Bridge' => ['Client', 'Exception', 'Request', 'Response'],
         'DocumentRoot' => ['Exception'],
         'Exception' => [],
         'Request' => [],
         'Response' => ['Exception', 'Request', 'Server'],
         'Runtime' => [],
         'Server' => ['DocumentRoot', 'Exception', 'Request'],
-    ];
-
-    /**
-     * Classes of version 1 that version 2 removes. A new class goes in a folder.
-     */
-    private const array REMOVED_CLASSES = [
-        'GlobalsHandler',
-        'InheritEnvGlobalsHandler',
-        'OptionsAdapterInterface',
-        'UnsupportedFeatureException',
     ];
 
     private const string LIBRARY_IMPORT = '/^use (?:function |const )?(?!n5s\\\\)(\w+\\\\.+);/m';
@@ -49,9 +39,7 @@ final class ArchitectureTest extends TestCase
 
     public function testOnlyTheClientIsAtTheRoot(): void
     {
-        $classes = array_map(static fn (string $file): string => basename($file, '.php'), glob(self::SOURCE_DIRECTORY . '*.php') ?: []);
-
-        $this->assertSame(['Client'], array_values(array_diff($classes, self::REMOVED_CLASSES)));
+        $this->assertSame(['Client.php'], array_map(basename(...), glob(self::SOURCE_DIRECTORY . '*.php') ?: []));
     }
 
     /**
@@ -118,7 +106,7 @@ final class ArchitectureTest extends TestCase
         $imports = self::matchAll(self::LIBRARY_IMPORT, $files);
 
         $this->assertNotSame([], $imports);
-        $this->assertSame([], preg_grep('/^Symfony\\\\Component\\\\(HttpFoundation|Process)\\\\/', $imports, PREG_GREP_INVERT));
+        $this->assertSame([], preg_grep('/^Symfony\\\\Component\\\\Process\\\\/', $imports, PREG_GREP_INVERT));
     }
 
     /**

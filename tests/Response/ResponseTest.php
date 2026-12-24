@@ -4,27 +4,12 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Response;
 
-use LogicException;
 use n5s\HttpCli\Response\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Process\Process;
 
 class ResponseTest extends TestCase
 {
-    private Process $mockProcess;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        // Create a stub Process object for testing (no expectations, just return values)
-        $this->mockProcess = $this->createStub(Process::class);
-        $this->mockProcess->method('getOutput')->willReturn('Test output');
-        $this->mockProcess->method('getErrorOutput')->willReturn('');
-        $this->mockProcess->method('getExitCode')->willReturn(0);
-    }
-
     // Constructor Tests
 
     public function testConstructorWithValidParameters(): void
@@ -32,8 +17,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: ['Content-Type: text/html', 'X-Custom: test'],
-            content: 'Hello World',
-            process: $this->mockProcess
+            content: 'Hello World'
         );
 
         $this->assertInstanceOf(Response::class, $response);
@@ -44,8 +28,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 404,
             headers: [],
-            content: '',
-            process: $this->mockProcess
+            content: ''
         );
 
         $this->assertInstanceOf(Response::class, $response);
@@ -58,8 +41,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 201,
             headers: [],
-            content: 'Created',
-            process: $this->mockProcess
+            content: 'Created'
         );
 
         $this->assertEquals(201, $response->getStatusCode());
@@ -71,8 +53,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: $statusCode,
             headers: [],
-            content: '',
-            process: $this->mockProcess
+            content: ''
         );
 
         $this->assertEquals($statusCode, $response->getStatusCode());
@@ -111,8 +92,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: '{"test": true}',
-            process: $this->mockProcess
+            content: '{"test": true}'
         );
 
         $this->assertEquals($headers, $response->getHeaders());
@@ -123,8 +103,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 204,
             headers: [],
-            content: '',
-            process: $this->mockProcess
+            content: ''
         );
 
         $this->assertEquals([], $response->getHeaders());
@@ -137,8 +116,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: [],
-            content: $content,
-            process: $this->mockProcess
+            content: $content
         );
 
         $this->assertEquals($content, $response->getContent());
@@ -149,8 +127,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 204,
             headers: [],
-            content: '',
-            process: $this->mockProcess
+            content: ''
         );
 
         $this->assertEquals('', $response->getContent());
@@ -160,14 +137,13 @@ class ResponseTest extends TestCase
     {
         $response = new Response(404, [], '', [
             'a' => 1,
-        ], 'error', 'Not Found', $this->mockProcess);
+        ], 'error', 'Not Found');
 
         $this->assertSame([
             'a' => 1,
         ], $response->getSession());
         $this->assertSame('error', $response->getErrorOutput());
         $this->assertSame('Not Found', $response->getReasonPhrase());
-        $this->assertSame($this->mockProcess, $response->getProcess());
     }
 
     public function testTheOtherPartsAreOptional(): void
@@ -177,9 +153,6 @@ class ResponseTest extends TestCase
         $this->assertNull($response->getSession());
         $this->assertSame('', $response->getErrorOutput());
         $this->assertSame('', $response->getReasonPhrase());
-        $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Only a response of Client::request() has a process.');
-        $response->getProcess();
     }
 
     // Content Type Tests
@@ -190,8 +163,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: $content,
-            process: $this->mockProcess
+            content: $content
         );
 
         $this->assertEquals($content, $response->getContent());
@@ -238,8 +210,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: ['Content-Length: ' . strlen($longContent)],
-            content: $longContent,
-            process: $this->mockProcess
+            content: $longContent
         );
 
         $this->assertEquals($longContent, $response->getContent());
@@ -256,8 +227,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $manyHeaders,
-            content: 'Response with many headers',
-            process: $this->mockProcess
+            content: 'Response with many headers'
         );
 
         $this->assertEquals($manyHeaders, $response->getHeaders());
@@ -271,8 +241,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: ['Content-Type: text/plain; charset=utf-8'],
-            content: $specialContent,
-            process: $this->mockProcess
+            content: $specialContent
         );
 
         $this->assertEquals($specialContent, $response->getContent());
@@ -285,8 +254,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: ['Content-Type: text/plain; charset=utf-8'],
-            content: $unicodeContent,
-            process: $this->mockProcess
+            content: $unicodeContent
         );
 
         $this->assertEquals($unicodeContent, $response->getContent());
@@ -299,8 +267,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: [],
-            content: $contentWithNulls,
-            process: $this->mockProcess
+            content: $contentWithNulls
         );
 
         $this->assertEquals($contentWithNulls, $response->getContent());
@@ -327,8 +294,7 @@ class ResponseTest extends TestCase
             $response = new Response(
                 statusCode: $code,
                 headers: [],
-                content: "Status code {$code} response",
-                process: $this->mockProcess
+                content: "Status code {$code} response"
             );
 
             $this->assertEquals($code, $response->getStatusCode());
@@ -348,8 +314,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: 'Response with multiple cookies',
-            process: $this->mockProcess
+            content: 'Response with multiple cookies'
         );
 
         $this->assertEquals($headers, $response->getHeaders());
@@ -368,8 +333,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: 'Response with special headers',
-            process: $this->mockProcess
+            content: 'Response with special headers'
         );
 
         $this->assertEquals($headers, $response->getHeaders());
@@ -386,8 +350,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: 'Response with empty header values',
-            process: $this->mockProcess
+            content: 'Response with empty header values'
         );
 
         $this->assertEquals($headers, $response->getHeaders());
@@ -404,8 +367,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: 'Response with very long header',
-            process: $this->mockProcess
+            content: 'Response with very long header'
         );
 
         $this->assertEquals($headers, $response->getHeaders());
@@ -426,8 +388,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: $statusCode,
             headers: $headers,
-            content: $content,
-            process: $this->mockProcess
+            content: $content
         );
 
         // Test all getters return correct values
@@ -449,8 +410,7 @@ class ResponseTest extends TestCase
         $response = new Response(
             statusCode: 200,
             headers: $headers,
-            content: $content,
-            process: $this->mockProcess
+            content: $content
         );
 
         // Modify original arrays
@@ -460,36 +420,5 @@ class ResponseTest extends TestCase
         // Response should still have original values
         $this->assertEquals(['Content-Type: text/plain'], $response->getHeaders());
         $this->assertEquals('Original content', $response->getContent());
-    }
-
-    // Process Integration
-
-    public function testResponseWithDifferentProcessStates(): void
-    {
-        $processes = [
-            $this->createStubProcessWithOutput('Success output', 0),
-            $this->createStubProcessWithOutput('Error output', 1),
-            $this->createStubProcessWithOutput('', 0), // Empty output
-        ];
-
-        foreach ($processes as $process) {
-            $response = new Response(
-                statusCode: 200,
-                headers: [],
-                content: 'Test content',
-                process: $process
-            );
-
-            $this->assertInstanceOf(Response::class, $response);
-        }
-    }
-
-    private function createStubProcessWithOutput(string $output, int $exitCode): Process
-    {
-        $stubProcess = $this->createStub(Process::class);
-        $stubProcess->method('getOutput')->willReturn($output);
-        $stubProcess->method('getExitCode')->willReturn($exitCode);
-
-        return $stubProcess;
     }
 }

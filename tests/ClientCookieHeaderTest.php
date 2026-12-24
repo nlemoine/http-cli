@@ -7,10 +7,11 @@ namespace n5s\HttpCli\Tests;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\Request\RequestOptions;
 use n5s\HttpCli\Request\RequestOptionsBuilder;
+use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * The cookies of a request. The expected values are those of "php -S" and php-cgi for the same Cookie header.
+ * The cookies of a request. How PHP reads the header is checked with the other requests, in Server/.
  */
 final class ClientCookieHeaderTest extends AbstractHttpCliTestCase
 {
@@ -41,13 +42,6 @@ final class ClientCookieHeaderTest extends AbstractHttpCliTestCase
             'c' => '%41',
             'd' => '%ZZ',
         ]];
-        yield 'names are changed but not decoded' => ['a.b=1; c d=2; e%5Bf%5D=3; g%2Eh=4; z[=5', [
-            'a_b' => '1',
-            'c_d' => '2',
-            'e%5Bf%5D' => '3',
-            'g%2Eh' => '4',
-            'z_' => '5',
-        ]];
         yield 'arrays' => ['a[b]=c; a[d]=e; l[]=1; l[]=2', [
             'a' => [
                 'b' => 'c',
@@ -55,47 +49,6 @@ final class ClientCookieHeaderTest extends AbstractHttpCliTestCase
             ],
             'l' => ['1', '2'],
         ]];
-        yield 'spaces before a name' => ["a=1; \t\f\vb=2", [
-            'a' => '1',
-            'b' => '2',
-        ]];
-        yield 'first value of a repeated name' => ['a=1; a=2; a.b=1; a_b=2', [
-            'a' => '1',
-            'a_b' => '1',
-        ]];
-        yield 'last value of a repeated array key' => ['a[b]=1; a[b]=2', [
-            'a' => [
-                'b' => '2',
-            ],
-        ]];
-        yield 'array after a value' => ['a=1; a[b]=2; a=3', [
-            'a' => [
-                'b' => '2',
-            ],
-        ]];
-        yield 'value after an array' => ['a[b]=2; a=1', [
-            'a' => [
-                'b' => '2',
-            ],
-        ]];
-        yield 'spaces' => ['a = 1; b= 2 ;c=3', [
-            'a_' => ' 1',
-            'b' => ' 2 ',
-            'c' => '3',
-        ]];
-        yield 'no value, no name' => ['flag; =x; ; d=', [
-            'flag' => '',
-            'd' => '',
-        ]];
-        yield 'names that would become reserved' => ['__Host-a=1; ..Host-b=2; __Secure-c=3', [
-            '__Host-a' => '1',
-            '__Secure-c' => '3',
-        ]];
-        yield 'other separators' => ['a=b=c&d=1; e="x, y"', [
-            'a' => 'b=c&d=1',
-            'e' => '"x, y"',
-        ]];
-        yield 'empty' => ['', []];
     }
 
     /**
@@ -248,7 +201,7 @@ final class ClientCookieHeaderTest extends AbstractHttpCliTestCase
      */
     private function send(RequestOptionsBuilder $options): array
     {
-        $response = (new Client($this->testDocumentRoot, phpExecutable: $this->phpWithIni('-d request_order=C')))
+        $response = (new Client($this->testDocumentRoot, server: new BuiltInServer(phpOptions: ['-d', 'request_order=C'])))
             ->request('GET', 'http://localhost/', $options->build());
 
         /** @var array{cookie: array<mixed>, request: array<mixed>, header: string|null} */

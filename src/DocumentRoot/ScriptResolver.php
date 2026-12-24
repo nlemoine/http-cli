@@ -96,7 +96,8 @@ final readonly class ScriptResolver
     public function resolveFile(): Script
     {
         if ($this->file === null) {
-            throw new RuntimeException('No file to execute: the client was constructed with a null $file and the URL does not point to a .php file.');
+            // A path that names nothing is then a missing file, as for a web server
+            throw new ScriptNotFoundException('');
         }
 
         $documentRootRealPath = $this->resolveDocumentRoot();
@@ -156,8 +157,10 @@ final readonly class ScriptResolver
 
     /**
      * Resolve the document root. Everything a request leads to is looked up after this call.
+     *
+     * @throws RuntimeException When it isn't a directory
      */
-    private function resolveDocumentRoot(): string
+    public function resolveDocumentRoot(): string
     {
         // realpath() answers from a cache that PHP keeps for realpath_cache_ttl seconds. A directory replaced by a
         // symbolic link since the last request would still look like a directory: the path would be checked as it

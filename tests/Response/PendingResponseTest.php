@@ -331,7 +331,7 @@ final class PendingResponseTest extends TestCase
             ) {
             }
 
-            public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
+            public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
             {
                 throw new LogicException('Not used');
             }

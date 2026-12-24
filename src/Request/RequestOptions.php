@@ -14,14 +14,14 @@ use InvalidArgumentException;
 final readonly class RequestOptions
 {
     /**
+     * @param float|null $timeout Seconds for the whole request, 60 by default. 0 for no limit.
      * @param array<string, string|list<string>> $headers Request headers as name => value pairs, or name => list of values when the name repeats
      * @param array<string, mixed> $query Query parameters
-     * @param array<string, mixed> $formParams Form parameters for POST requests
+     * @param array<string, mixed> $formParams Form parameters, which fill $_POST for a POST only
      * @param list<MultipartPart> $multipart Multipart form data parts
      * @param array{0: string, 1: string}|null $basicAuth Basic auth as [username, password]
      * @param array<string, mixed> $cookies Cookies as name => value pairs, a value may be an array
-     * @param array<string, mixed> $session Session data
-     * @param array<string, mixed> $extras Extra library-specific options
+     * @param array<string, mixed> $session What the session of the script holds when it starts it
      */
     public function __construct(
         public ?float $timeout = null,
@@ -33,11 +33,9 @@ final readonly class RequestOptions
         public array $multipart = [],
         public ?array $basicAuth = null,
         public ?string $bearerToken = null,
-        public ?int $maxRedirects = null,
         public ?string $userAgent = null,
         public array $cookies = [],
         public array $session = [],
-        public array $extras = []
     ) {
         $this->validate();
     }
@@ -59,68 +57,13 @@ final readonly class RequestOptions
     }
 
     /**
-     * Convert to array representation
-     *
-     * @return array<string, mixed> Options as associative array
-     */
-    public function toArray(): array
-    {
-        $result = [];
-
-        if ($this->timeout !== null) {
-            $result['timeout'] = $this->timeout;
-        }
-        if (! empty($this->headers)) {
-            $result['headers'] = $this->headers;
-        }
-        if (! empty($this->query)) {
-            $result['query'] = $this->query;
-        }
-        if ($this->body !== null) {
-            $result['body'] = $this->body;
-        }
-        if ($this->json !== null) {
-            $result['json'] = $this->json;
-        }
-        if (! empty($this->formParams)) {
-            $result['form_params'] = $this->formParams;
-        }
-        if (! empty($this->multipart)) {
-            $result['multipart'] = $this->multipart;
-        }
-        if ($this->basicAuth !== null) {
-            $result['basic_auth'] = $this->basicAuth;
-        }
-        if ($this->bearerToken !== null) {
-            $result['bearer_token'] = $this->bearerToken;
-        }
-        if ($this->maxRedirects !== null) {
-            $result['max_redirects'] = $this->maxRedirects;
-        }
-        if ($this->userAgent !== null) {
-            $result['user_agent'] = $this->userAgent;
-        }
-        if (! empty($this->cookies)) {
-            $result['cookies'] = $this->cookies;
-        }
-        if (! empty($this->session)) {
-            $result['session'] = $this->session;
-        }
-        if (! empty($this->extras)) {
-            $result['extras'] = $this->extras;
-        }
-
-        return $result;
-    }
-
-    /**
      * Validate options for consistency and correctness
      */
     private function validate(): void
     {
         // Timeout validation
-        if ($this->timeout !== null && $this->timeout <= 0) {
-            throw new InvalidArgumentException('Timeout must be positive');
+        if ($this->timeout !== null && (! is_finite($this->timeout) || $this->timeout < 0)) {
+            throw new InvalidArgumentException('Timeout must be positive, or 0 for no limit');
         }
 
         // Body options are mutually exclusive
@@ -143,10 +86,5 @@ final readonly class RequestOptions
         }
 
         // Note: basicAuth type is enforced by PHPDoc as array{0: string, 1: string}|null
-
-        // Redirects validation
-        if ($this->maxRedirects !== null && $this->maxRedirects < 0) {
-            throw new InvalidArgumentException('Max redirects must be non-negative');
-        }
     }
 }

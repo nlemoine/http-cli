@@ -9,7 +9,6 @@ use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Request\RequestOptions;
 use n5s\HttpCli\Response\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RuntimeException;
 
 /**
  * A request for a directory that has an "index.php" runs this file, as a web server does, and not the front controller.
@@ -33,7 +32,7 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
         $this->createTestFile('admin/index', <<<'PHP'
             <?php
             foreach (["SCRIPT_NAME", "PHP_SELF", "SCRIPT_FILENAME", "REQUEST_URI", "QUERY_STRING", "PATH_INFO"] as $name) {
-                echo $name, "=", $_SERVER[$name], "\n";
+                echo $name, "=", $_SERVER[$name] ?? "none", "\n";
             }
             PHP);
 
@@ -45,7 +44,7 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
             SCRIPT_FILENAME={$this->testDocumentRoot}/admin/index.php
             REQUEST_URI=/admin/?a=b
             QUERY_STRING=a=b
-            PATH_INFO=
+            PATH_INFO=none
 
             TXT;
 
@@ -79,6 +78,8 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
     {
         yield 'dot segments' => ['/missing/.././admin/'];
         yield 'repeated separators' => ['//admin//'];
+        yield 'percent-encoded directory' => ['/%61dmin/'];
+        yield 'percent-encoded separator' => ['/admin%2F'];
     }
 
     public function testDirectoryNamedLikeAScriptRunsItsIndex(): void
@@ -112,14 +113,6 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
     #[DataProvider('pathsForTheFrontControllerProvider')]
     public function testEverythingElseReachesTheFrontController(string $path): void
     {
-        // Sibling of the document root, which is "<tempDir>/public"
-        mkdir($this->tempDir . '/private');
-        file_put_contents($this->tempDir . '/private/index.php', '<?php echo "outside";');
-        symlink($this->tempDir . '/private', $this->testDocumentRoot . '/directory-link');
-
-        $this->createDirectory('file-link');
-        symlink($this->tempDir . '/private/index.php', $this->testDocumentRoot . '/file-link/index.php');
-
         $this->createDirectory('broken-link');
         symlink($this->tempDir . '/missing.php', $this->testDocumentRoot . '/broken-link/index.php');
 
@@ -148,12 +141,33 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
         yield 'missing directory' => ['/missing/'];
         yield 'index that is a directory' => ['/folder/'];
         yield 'index that is a broken symlink' => ['/broken-link/'];
-        yield 'index that is a symlink leaving the document root' => ['/file-link/'];
-        yield 'symlink leaving the document root' => ['/directory-link/'];
-        yield 'directory above the document root' => ['/../private/'];
-        yield 'percent-encoded directory, not decoded for a script either' => ['/%61dmin/'];
+    }
+
+    #[DataProvider('pathsLeavingTheDocumentRootProvider')]
+    public function testDirectoryOutsideTheDocumentRootReturns404(string $path): void
+    {
+        // Sibling of the document root, which is "<tempDir>/public"
+        mkdir($this->tempDir . '/private');
+        file_put_contents($this->tempDir . '/private/index.php', '<?php echo "outside";');
+        symlink($this->tempDir . '/private', $this->testDocumentRoot . '/directory-link');
+
+        $this->createDirectory('file-link');
+        symlink($this->tempDir . '/private/index.php', $this->testDocumentRoot . '/file-link/index.php');
+
+        $response = $this->client()->request('GET', 'http://localhost' . $path);
+
+        $this->assertSame([404, "File not found.\n"], [$response->getStatusCode(), $response->getContent()]);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function pathsLeavingTheDocumentRootProvider(): iterable
+    {
+        yield 'index that is a symlink' => ['/file-link/'];
+        yield 'symlink' => ['/directory-link/'];
+        yield 'parent segment' => ['/../private/'];
         yield 'percent-encoded parent segment' => ['/%2e%2e/private/'];
-        yield 'percent-encoded separator' => ['/admin%2F'];
     }
 
     public function testDirectoryReplacedByASymlinkLeavingTheDocumentRootIsNotExecuted(): void
@@ -168,7 +182,7 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
 
         $this->replaceWithSymlinkInAnotherProcess($this->testDocumentRoot . '/admin', $this->tempDir . '/private');
 
-        $this->assertFrontController($client->request('GET', 'http://localhost/admin/'));
+        $this->assertSame(404, $client->request('GET', 'http://localhost/admin/')->getStatusCode());
     }
 
     public function testDirectoryRunsItsIndexWithoutAFrontController(): void
@@ -178,24 +192,20 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
         $this->assertSame('admin /admin/index.php', $response->getContent());
     }
 
-    #[DataProvider('pathsWithoutAScriptProvider')]
-    public function testOtherDirectoriesThrowWithoutAFrontController(string $path): void
+    public function testDirectoryWithoutAnIndexReturns404WithoutAFrontController(): void
     {
         $this->createDirectory('empty');
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('No file to execute');
+        $response = (new Client($this->testDocumentRoot, file: null))->request('GET', 'http://localhost/empty/');
 
-        (new Client($this->testDocumentRoot, file: null))->request('GET', 'http://localhost' . $path);
+        $this->assertSame([404, "File not found.\n"], [$response->getStatusCode(), $response->getContent()]);
     }
 
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function pathsWithoutAScriptProvider(): iterable
+    public function testDocumentRootRunsItsIndexWithoutAFrontController(): void
     {
-        yield 'document root' => ['/'];
-        yield 'directory without an index' => ['/empty/'];
+        $response = (new Client($this->testDocumentRoot, file: null))->request('GET', 'http://localhost/');
+
+        $this->assertSame('index of the document root', $response->getContent());
     }
 
     public function testStaticFilesDoNotChangeTheIndexOfADirectory(): void

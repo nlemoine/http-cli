@@ -44,8 +44,6 @@ final class RequestOptionsBuilder
 
     private ?string $bearerToken = null;
 
-    private ?int $maxRedirects = null;
-
     private ?string $userAgent = null;
 
     /**
@@ -59,12 +57,7 @@ final class RequestOptionsBuilder
     private array $session = [];
 
     /**
-     * @var array<string, mixed>
-     */
-    private array $extras = [];
-
-    /**
-     * Set request timeout in seconds
+     * Set request timeout in seconds, 0 for no limit
      */
     public function timeout(float $seconds): self
     {
@@ -177,15 +170,6 @@ final class RequestOptionsBuilder
     }
 
     /**
-     * Set maximum number of redirects
-     */
-    public function maxRedirects(int $max): self
-    {
-        $this->maxRedirects = $max;
-        return $this;
-    }
-
-    /**
      * Set user agent string
      */
     public function userAgent(string $userAgent): self
@@ -226,26 +210,6 @@ final class RequestOptionsBuilder
     }
 
     /**
-     * Add extra options (for library-specific features)
-     */
-    public function extra(string $key, mixed $value): self
-    {
-        $this->extras[$key] = $value;
-        return $this;
-    }
-
-    /**
-     * Set multiple extra options at once
-     *
-     * @param array<string, mixed> $extras Extra options
-     */
-    public function extras(array $extras): self
-    {
-        $this->extras = array_merge($this->extras, $extras);
-        return $this;
-    }
-
-    /**
      * Build the immutable RequestOptions object
      */
     public function build(): RequestOptions
@@ -260,11 +224,9 @@ final class RequestOptionsBuilder
             multipart: $this->multipart,
             basicAuth: $this->basicAuth,
             bearerToken: $this->bearerToken,
-            maxRedirects: $this->maxRedirects,
             userAgent: $this->userAgent,
             cookies: $this->cookies,
             session: $this->session,
-            extras: $this->extras
         );
     }
 
