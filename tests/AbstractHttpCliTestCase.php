@@ -17,6 +17,12 @@ use Symfony\Component\Process\Process;
 abstract class AbstractHttpCliTestCase extends TestCase
 {
     /**
+     * Writes the ID of the process and its directory of uploads next to the document root, for the checks made once the
+     * request is over. The second file is complete as soon as it exists: PHP can be stopped at any time after that.
+     */
+    protected const string REMEMBER = 'file_put_contents(dirname(__DIR__) . "/pid", getmypid()); file_put_contents(dirname(__DIR__) . "/directory.tmp", ini_get("upload_tmp_dir")); rename(dirname(__DIR__) . "/directory.tmp", dirname(__DIR__) . "/directory");';
+
+    /**
      * Spatie temporary directory instance.
      */
     protected TemporaryDirectory $temporaryDirectory;
@@ -112,5 +118,25 @@ abstract class AbstractHttpCliTestCase extends TestCase
         chmod($wrapper, 0755);
 
         return $wrapper;
+    }
+
+    /**
+     * Neither the process of the script nor the files of its request.
+     */
+    protected function assertNothingIsLeft(): void
+    {
+        $processId = (int) file_get_contents($this->tempDir . '/pid');
+        $directory = (string) file_get_contents($this->tempDir . '/directory');
+        $this->assertGreaterThan(0, $processId);
+        $this->assertNotSame('', $directory);
+        $this->assertDirectoryDoesNotExist($directory);
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            exec(sprintf('tasklist /FI "PID eq %d" /FO CSV /NH', $processId), $output);
+        } else {
+            exec(sprintf('ps -o pid= -p %d', $processId), $output);
+        }
+
+        $this->assertStringNotContainsString((string) $processId, implode('', $output));
     }
 }

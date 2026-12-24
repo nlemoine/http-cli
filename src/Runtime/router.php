@@ -79,6 +79,26 @@ use n5s\HttpCli\Runtime\ArraySessionHandler;
         }
     }
 
+    if (function_exists('register_shutdown_function') && function_exists('file_put_contents')) {
+        // When nobody reads the response for more than ten seconds, PHP drops the rest of it and says nothing. This is
+        // destroyed after the last shutdown function, even if one of them was interrupted.
+        $aborted = new readonly class(dirname($file) . '/aborted') {
+            public function __construct(
+                private string $file
+            ) {
+            }
+
+            public function __destruct()
+            {
+                if (connection_aborted() === 1) {
+                    @file_put_contents($this->file, '');
+                }
+            }
+        };
+        register_shutdown_function(static function (object $aborted): void {
+        }, $aborted);
+    }
+
     if (function_exists('posix_kill') && function_exists('getmypid')) {
         // The server ends its loop after the current request, even if nobody waits for the response any more
         posix_kill((int) getmypid(), 2 /* SIGINT, a constant of the pcntl extension */);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Server;
 
 use __PHP_Incomplete_Class;
+use BadMethodCallException;
 use Closure;
 use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\Script;
@@ -23,12 +24,6 @@ use Symfony\Component\Process\Process;
 
 final class BuiltInServerTest extends AbstractServerTestCase
 {
-    /**
-     * Writes the ID of the process and its directory of uploads next to the document root, for the checks made once the
-     * request is over.
-     */
-    private const string REMEMBER = 'file_put_contents(dirname(__DIR__) . "/pid", getmypid()); file_put_contents(dirname(__DIR__) . "/directory", ini_get("upload_tmp_dir"));';
-
     public function testRunsTheScript(): void
     {
         $this->createTestFile('index', <<<'PHP'
@@ -220,7 +215,7 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->createTestFile('index', '<?php ' . self::REMEMBER . ' sleep(30);');
         $server = $this->createServer();
         $connection = $this->start($server, $this->createUpload(), new TransferOptions(session: []));
-        while (! is_file($this->tempDir . '/directory')) {
+        while (! is_file($this->tempDir . '/directory') && ! $connection->isClosed()) {
             $server->select(0.1);
         }
 
@@ -355,17 +350,92 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $connection->getContent();
     }
 
+    public function testAnExceptionOfACallbackThatGivesUpItsRequestIsNotLost(): void
+    {
+        $this->createTestFile('index', '<?php echo "body";');
+        $server = $this->createServer();
+        $exception = new RuntimeException('callback');
+        $connection = null;
+        $connection = $this->start($server, new Request('GET', '/'), new TransferOptions(onBody: static function () use ($server, $exception, &$connection): never {
+            self::assertInstanceOf(Connection::class, $connection);
+            $server->stop($connection);
+
+            throw $exception;
+        }));
+        $this->wait($server, $connection);
+
+        $this->expectExceptionObject($exception);
+        $connection->getContent();
+    }
+
+    /**
+     * The socket of the other request is closed while the server moves this one.
+     */
+    #[TestWith(['stop'])]
+    #[TestWith(['wait'])]
+    public function testACallbackCanEndAnotherRequest(string $end): void
+    {
+        $this->createTestFile('index', '<?php echo "a"; flush(); usleep((int) $_GET["time"]); echo "b";');
+        $server = $this->createServer();
+        $other = $this->start($server, new Request('GET', '/?time=300000'));
+        while (! $other->isStarted() && ! $other->isClosed()) {
+            $server->select(0.01);
+        }
+        $connection = $this->start($server, new Request('GET', '/?time=100000'), new TransferOptions(onHeaders: function () use ($server, $other, $end): void {
+            $end === 'stop' ? $server->stop($other) : $this->wait($server, $other);
+        }));
+
+        $this->wait($server, $connection);
+
+        $this->assertSame('ab', $connection->getContent());
+        $this->assertTrue($other->isClosed());
+    }
+
+    /**
+     * PHP has ended long before everything is read.
+     */
+    public function testASlowCallbackLosesNothing(): void
+    {
+        $this->createTestFile('index', '<?php echo str_repeat("a", 300000);');
+        $lengths = [];
+
+        $this->send($this->createServer(), new Request('GET', '/'), new TransferOptions(onBody: static function (string $data) use (&$lengths): void {
+            $lengths[] = strlen($data);
+            usleep(150_000);
+        }));
+
+        $this->assertSame(300000, array_sum($lengths));
+        $this->assertGreaterThan(1, count($lengths));
+    }
+
+    /**
+     * See the test of the router: PHP needs more than ten seconds.
+     */
+    public function testRefusesAResponseThatPhpHasGivenUp(): void
+    {
+        $this->createTestFile('index', '<?php echo "start"; touch(ini_get("upload_tmp_dir") . "/aborted");');
+
+        $connection = $this->send($this->createServer(), new Request('GET', '/'));
+
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage('PHP gave up the response, which nobody read for too long.');
+        $connection->getContent();
+    }
+
     /**
      * The server has sent its response, and may have ended, when the caller comes back.
      */
-    #[TestWith([null])]
-    #[TestWith([0.3])]
-    public function testGivesTheResponseToACallerThatWasBusy(?float $idleTimeout): void
+    #[TestWith([60.0, null])]
+    #[TestWith([60.0, 0.3])]
+    #[TestWith([0.6, null])]
+    // The server doesn't end by itself then
+    #[TestWith([0.6, null, 'posix_kill'])]
+    public function testGivesTheResponseToACallerThatWasBusy(float $timeout, ?float $idleTimeout, string $disabledFunction = ''): void
     {
         $this->createTestFile('index', '<?php echo "ok";');
-        $server = $this->createServer();
-        $connection = $this->start($server, new Request('GET', '/'), new TransferOptions(idleTimeout: $idleTimeout));
-        while ($connection->getSocket() === null || $connection->isSending()) {
+        $server = $this->createServer(['-d', 'disable_functions=' . $disabledFunction]);
+        $connection = $this->start($server, new Request('GET', '/'), new TransferOptions($timeout, $idleTimeout));
+        while (! $connection->isClosed() && ($connection->getSocket() === null || $connection->isSending())) {
             $server->select(0.01);
         }
 
@@ -481,7 +551,10 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $this->assertSame(32 * 131072, strlen($connection->getContent()));
         $this->assertSame(range(chr(65), chr(96)), array_map(static fn (string $part): string => $part[0], str_split($connection->getContent(), 131072)));
-        $this->assertSame(32 * 65536, strlen($connection->getErrorOutput()));
+        // Only the end is kept, with the last line of the server, which is removed
+        $this->assertLessThan(1048576, strlen($connection->getErrorOutput()));
+        $this->assertGreaterThan(1048000, strlen($connection->getErrorOutput()));
+        $this->assertStringEndsWith(str_repeat(chr(96), 65535) . "\n", $connection->getErrorOutput());
     }
 
     public function testSendsAStreamWithoutLoadingIt(): void
@@ -521,6 +594,25 @@ final class BuiltInServerTest extends AbstractServerTestCase
         $this->assertNothingIsLeft();
     }
 
+    /**
+     * The copy would remove the files of the original.
+     */
+    public function testCanNotBeSerialized(): void
+    {
+        $this->expectException(BadMethodCallException::class);
+        $this->expectExceptionMessage('Cannot serialize ' . BuiltInServer::class);
+
+        serialize($this->createServer());
+    }
+
+    public function testCanNotBeUnserialized(): void
+    {
+        $this->expectException(BadMethodCallException::class);
+        $this->expectExceptionMessage('Cannot unserialize ' . BuiltInServer::class);
+
+        unserialize(sprintf('O:%d:"%s":0:{}', strlen(BuiltInServer::class), BuiltInServer::class));
+    }
+
     public function testThePrivateDirectoryIsRemovedWithTheServer(): void
     {
         $this->createTestFile('index', '<?php session_start(); echo json_encode([ini_get("session.save_path"), ini_get("session.save_handler")]);');
@@ -546,6 +638,24 @@ final class BuiltInServerTest extends AbstractServerTestCase
 
         $this->assertDirectoryDoesNotExist(dirname($directory));
         $this->assertFileExists($this->tempDir . '/kept/file');
+    }
+
+    /**
+     * A system can clean its temporary files, and the process that has made the directory removes it when it ends.
+     */
+    public function testThePrivateDirectoryIsCreatedAgain(): void
+    {
+        $this->createTestFile('index', '<?php echo dirname(ini_get("session.save_path"));');
+        $server = $this->createServer();
+        $directory = $this->send($server, new Request('GET', '/'))->getContent();
+        rmdir($directory . '/sessions');
+        rmdir($directory);
+
+        $newDirectory = $this->send($server, new Request('GET', '/'))->getContent();
+
+        $this->assertDirectoryExists($newDirectory . '/sessions');
+        unset($server);
+        $this->assertDirectoryDoesNotExist($newDirectory);
     }
 
     public function testPhpKeepsTheSessionForTheNextRequests(): void
@@ -989,12 +1099,46 @@ final class BuiltInServerTest extends AbstractServerTestCase
             <<<'PHP'
             $GLOBALS['connection'] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []));
             $GLOBALS['server'] = $server;
-            while (! is_file($script->realPath . '/../../directory') && ! is_file(dirname($script->realPath, 2) . '/directory')) {
+            while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $GLOBALS['connection']->isClosed()) {
                 $server->select(0.1);
             }
             PHP . $code
         );
 
+        $this->assertNothingIsLeft();
+        $this->assertDirectoryDoesNotExist(dirname((string) file_get_contents($this->tempDir . '/directory')));
+    }
+
+    /**
+     * The shutdown functions and the destructor of the server have run before.
+     */
+    public function testNothingIsLeftByARequestOfADestructor(): void
+    {
+        $this->createTestFile('index', '<?php ' . self::REMEMBER . ' echo "ok";');
+
+        $output = $this->runCaller(<<<'PHP'
+            // With two references, PHP calls its destructor after the one of the server, which is older
+            $first = $second = new class($server, $script) {
+                public function __construct(private $server, private $script)
+                {
+                    $this->send();
+                }
+                public function __destruct()
+                {
+                    $this->send();
+                }
+                private function send()
+                {
+                    $connection = $this->server->start(new n5s\HttpCli\Request\Request('GET', '/'), $this->script, []);
+                    while (! $connection->isClosed()) {
+                        $this->server->select(1.0);
+                    }
+                    echo $connection->getContent();
+                }
+            };
+            PHP)->getOutput();
+
+        $this->assertSame('okok', $output);
         $this->assertNothingIsLeft();
         $this->assertDirectoryDoesNotExist(dirname((string) file_get_contents($this->tempDir . '/directory')));
     }
@@ -1023,6 +1167,106 @@ final class BuiltInServerTest extends AbstractServerTestCase
             PHP)->getOutput();
 
         $this->assertSame('kept', $output);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testACopyOfTheCallerDoesNotStopItsRequests(): void
+    {
+        $this->createTestFile('index', '<?php session_start(); $_SESSION["a"] = 1; touch(dirname(__DIR__) . "/started"); usleep(300000); echo "ok";');
+
+        $output = $this->runCaller(<<<'PHP'
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []));
+            while (! is_file(dirname($script->realPath, 2) . '/started') && ! $connection->isClosed()) {
+                $server->select(0.1);
+            }
+            $id = pcntl_fork();
+            if ($id === 0) {
+                $server->stop($connection);
+                exit;
+            }
+            pcntl_waitpid($id, $status);
+            while (! $connection->isClosed()) {
+                $server->select(1.0);
+            }
+            echo $connection->getContent(), json_encode($connection->getSession());
+            PHP)->getOutput();
+
+        $this->assertSame('ok{"a":1}', $output);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testACopyOfTheCallerLeavesItsRequestsWhenItSendsItsOwn(): void
+    {
+        $this->createTestFile('index', <<<'PHP'
+            <?php
+            if (isset($_GET['copy'])) {
+                exit('copy');
+            }
+            session_start();
+            $_SESSION['a'] = 1;
+            touch(dirname(__DIR__) . '/started');
+            for ($i = 0; $i < 1000 && ! is_file(dirname(__DIR__) . '/done'); $i++) {
+                usleep(10000);
+            }
+            echo is_dir(ini_get('upload_tmp_dir')) ? 'ok' : 'removed';
+            PHP);
+
+        $output = $this->runCaller(<<<'PHP'
+            $wait = static function ($connection) use ($server): string {
+                try {
+                    while (! $connection->isClosed()) {
+                        $server->select(1.0);
+                    }
+                    return $connection->getContent() . ' ' . json_encode($connection->getSession()) . "\n";
+                } catch (n5s\HttpCli\Exception\TransportException $e) {
+                    return $e->getMessage() . "\n";
+                }
+            };
+            $directory = dirname($script->realPath, 2);
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, [], new n5s\HttpCli\Request\TransferOptions(session: []));
+            while (! is_file($directory . '/started') && ! $connection->isClosed()) {
+                $server->select(0.1);
+            }
+            $id = pcntl_fork();
+            if ($id === 0) {
+                echo $wait($server->start(new n5s\HttpCli\Request\Request('GET', '/?copy'), $script, []));
+                echo $wait($connection);
+                touch($directory . '/done');
+                exit;
+            }
+            pcntl_waitpid($id, $status);
+            echo $wait($connection);
+            PHP)->getOutput();
+
+        $this->assertSame("copy null\nThe request belongs to the process that has started it.\nok {\"a\":1}\n", $output);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testACopyOfTheCallerStopsTheRequestsItHasStarted(): void
+    {
+        $this->createTestFile('index', '<?php if (isset($_GET["first"])) { exit; } ' . self::REMEMBER . ' sleep(30);');
+
+        $this->runCaller(<<<'PHP'
+            // The directory is the one of this process, not of the copy
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/?first'), $script, []);
+            while (! $connection->isClosed()) {
+                $server->select(1.0);
+            }
+            $id = pcntl_fork();
+            if ($id === 0) {
+                $GLOBALS['connection'] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, []);
+                while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $GLOBALS['connection']->isClosed()) {
+                    $server->select(0.1);
+                }
+                exit;
+            }
+            pcntl_waitpid($id, $status);
+            PHP);
+
+        $this->assertNothingIsLeft();
     }
 
     #[RequiresPhpExtension('pcntl')]
@@ -1101,25 +1345,5 @@ final class BuiltInServerTest extends AbstractServerTestCase
         } catch (TimeoutException $e) {
             $this->assertSame($isIdle, $e->isIdle());
         }
-    }
-
-    /**
-     * Neither the process of the script nor the files of its request.
-     */
-    private function assertNothingIsLeft(): void
-    {
-        $processId = (int) file_get_contents($this->tempDir . '/pid');
-        $directory = (string) file_get_contents($this->tempDir . '/directory');
-        $this->assertGreaterThan(0, $processId);
-        $this->assertNotSame('', $directory);
-        $this->assertDirectoryDoesNotExist($directory);
-
-        if (DIRECTORY_SEPARATOR === '\\') {
-            exec(sprintf('tasklist /FI "PID eq %d" /FO CSV /NH', $processId), $output);
-        } else {
-            exec(sprintf('ps -o pid= -p %d', $processId), $output);
-        }
-
-        $this->assertStringNotContainsString((string) $processId, implode('', $output));
     }
 }

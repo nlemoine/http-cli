@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Server;
 
+use BadMethodCallException;
 use FilesystemIterator;
 use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Exception\TransportException;
@@ -42,11 +43,17 @@ final class BuiltInServer implements ServerInterface
      */
     private const float CLOSE_TIMEOUT = 1.0;
 
+    /**
+     * Bytes kept of what a script writes to the error output: the last ones
+     */
+    private const int MAX_ERROR_OUTPUT_SIZE = 1024 * 1024;
+
     private const string ADDRESS = '127\.0\.0\.1:\d+';
 
     /**
-     * @var array<int, array{connection: Connection, process: Process, secret: string, directory: string, session: array{array<mixed>, string}|null}>
-     *      Requests that are not over, by ID of their connection. A session is the given array and its serialized form.
+     * @var array<int, array{connection: Connection, process: Process, errorOutput: string, processId: int|false, secret: string, directory: string, session: array{array<mixed>, string}|null}>
+     *      Requests that are not over, by ID of their connection. The process ID is the one of the caller. A session is
+     *      the given array and its serialized form.
      */
     private array $requests = [];
 
@@ -55,23 +62,30 @@ final class BuiltInServer implements ServerInterface
      */
     private ?string $directory = null;
 
-    private readonly int|false $processId;
+    /**
+     * ID of the process that has created the directory. A copy of it, made with pcntl_fork(), has this object too.
+     */
+    private int|false $processId = false;
 
     private bool $hasOutput = false;
 
     /**
+     * Whether the current process ends. The destructors of the application can still send requests.
+     */
+    private bool $isShutDown = false;
+
+    /**
      * @param list<string> $phpOptions Arguments for the PHP binary, they win over the ones set here. Not -q: the script
      *                                 would send no headers.
-     * @param array<string, string|false> $environment Environment variables of PHP, on top of the ones of the current
-     *                                                 process. False removes one.
+     * @param array<string, string|false> $env Environment variables of PHP, on top of the ones of the current process.
+     *                                         False removes one.
      */
     public function __construct(
         private readonly string $documentRoot,
         private readonly string $phpExecutable,
         private readonly array $phpOptions = [],
-        private readonly array $environment = [],
+        private readonly array $env = [],
     ) {
-        $this->processId = self::getProcessId();
     }
 
     public function __destruct()
@@ -79,10 +93,27 @@ final class BuiltInServer implements ServerInterface
         $this->shutdown();
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    public function __serialize(): array
+    {
+        throw new BadMethodCallException('Cannot serialize ' . self::class);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    public function __unserialize(array $data): void
+    {
+        throw new BadMethodCallException('Cannot unserialize ' . self::class);
+    }
+
     public function start(Request $request, Script $script, array $serverParams, TransferOptions $options = new TransferOptions()): Connection
     {
         $secret = bin2hex(random_bytes(16));
         $connection = new Connection($request, $secret, $options);
+        $id = spl_object_id($connection);
         $session = $options->session === null ? null : [$options->session, serialize($options->session)];
         $directory = $this->getDirectory() . DIRECTORY_SEPARATOR . bin2hex(random_bytes(8));
 
@@ -104,23 +135,31 @@ final class BuiltInServer implements ServerInterface
             $process = new Process($this->getCommand($directory), $this->documentRoot, [
                 // The server would start that many processes
                 'PHP_CLI_SERVER_WORKERS' => false,
-            ] + $this->environment, timeout: null);
-            $process->start(function (): void {
+            ] + $this->env, timeout: null);
+            $this->requests[$id] = [
+                'connection' => $connection,
+                'process' => $process,
+                'errorOutput' => '',
+                'processId' => self::getProcessId(),
+                'secret' => $secret,
+                'directory' => $directory,
+                'session' => $session,
+            ];
+            // The process would keep everything
+            $process->disableOutput();
+            $process->start(function (string $type, string $data) use ($id): void {
                 $this->hasOutput = true;
+
+                if ($type === Process::ERR && isset($this->requests[$id])) {
+                    $this->requests[$id]['errorOutput'] = substr($this->requests[$id]['errorOutput'] . $data, -self::MAX_ERROR_OUTPUT_SIZE);
+                }
             });
         } catch (Throwable $e) {
+            unset($this->requests[$id]);
             self::removeDirectory($directory);
 
             throw $e instanceof ExceptionInterface ? new TransportException('Could not start PHP: ' . $e->getMessage(), 0, $e) : $e;
         }
-
-        $this->requests[spl_object_id($connection)] = [
-            'connection' => $connection,
-            'process' => $process,
-            'secret' => $secret,
-            'directory' => $directory,
-            'session' => $session,
-        ];
 
         return $connection;
     }
@@ -132,17 +171,20 @@ final class BuiltInServer implements ServerInterface
         // A pipe can't be waited for on every system. A shorter wait lets PHP go on when it has filled it.
         $isBusy = false;
 
+        foreach (array_keys($this->requests) as $id) {
+            $this->update($id);
+        }
+
+        // Only now: a callback can start and end other requests
         foreach ($this->requests as $id => ['connection' => $connection]) {
-            // Its callback is sending another request: this one goes on when it returns
             if ($connection->isInCallback()) {
                 continue;
             }
 
-            $this->update($id);
             $socket = $connection->getSocket();
 
             if ($socket === null || $connection->isEnded()) {
-                $isBusy = $isBusy || ! $connection->isClosed();
+                $isBusy = true;
 
                 continue;
             }
@@ -172,7 +214,12 @@ final class BuiltInServer implements ServerInterface
 
     public function stop(Connection $connection): void
     {
-        $this->close(spl_object_id($connection), new TransportException('The request was canceled.'));
+        $id = spl_object_id($connection);
+
+        // Not the one of another process, of which this one is a copy
+        if (isset($this->requests[$id]) && $this->requests[$id]['processId'] === self::getProcessId()) {
+            $this->close($id, new TransportException('The request was canceled.'));
+        }
     }
 
     private function update(int $id): void
@@ -182,9 +229,29 @@ final class BuiltInServer implements ServerInterface
             return;
         }
 
+        ['connection' => $connection, 'process' => $process, 'processId' => $processId] = $this->requests[$id];
+
+        // Its callback is using the server: this one goes on when it returns
+        if ($connection->isInCallback()) {
+            return;
+        }
+
+        if ($processId !== self::getProcessId()) {
+            // This process is a copy of the one that waits for the response, and would take it
+            unset($this->requests[$id]);
+            $connection->close(exception: new TransportException('The request belongs to the process that has started it.'));
+
+            return;
+        }
+
         try {
-            $this->transfer($id, $this->requests[$id]['connection'], $this->requests[$id]['process']);
+            $this->transfer($id, $connection, $process);
         } catch (Throwable $e) {
+            if ($connection->isClosed()) {
+                // The callback has given up the request, then thrown
+                $connection->close($connection->getErrorOutput(), exception: $e);
+            }
+
             $this->close($id, $e);
         }
     }
@@ -199,15 +266,16 @@ final class BuiltInServer implements ServerInterface
 
         if ($connection->getSocket() === null) {
             // PHP writes this line before any code of the script runs
-            if ($isRunning && preg_match('#\(http://127\.0\.0\.1:(\d+)\) started#', $process->getErrorOutput(), $matches) === 1) {
+            if ($isRunning && preg_match('#\(http://127\.0\.0\.1:(\d+)\) started#', $this->requests[$id]['errorOutput'], $matches) === 1) {
                 $connection->open((int) $matches[1]);
             } elseif (! $isRunning) {
                 throw new TransportException('PHP ended before it could receive the request: ' . trim($this->getErrorOutput($id, false)));
             }
         }
 
+        // Known before the socket is read: everything has arrived then, however late the caller reads it
+        $isSent = ! $isRunning || $this->isResponseSent($id);
         $connection->write();
-        // Before the state of the process and the limits: the response may have arrived long ago, if the caller was busy
         $connection->read();
 
         // A callback has given up the request
@@ -215,14 +283,27 @@ final class BuiltInServer implements ServerInterface
             return;
         }
 
-        // Another program can keep the connection of a process that died open
-        if ($connection->isEnded() || (! $isRunning && $connection->getIdleTime() > 0.1)) {
+        // Another program can keep the connection open, when the script has started one
+        if ($connection->isEnded() || ($isSent && $connection->getIdleTime() > 0.1)) {
             $this->end($id, $connection, $process);
 
             return;
         }
 
-        $connection->checkTimeout();
+        if (! $isSent) {
+            $connection->checkTimeout();
+        }
+    }
+
+    /**
+     * Whether the server has ended the response. It writes it in its log just before it closes the connection, once the
+     * script has ended.
+     */
+    private function isResponseSent(int $id): bool
+    {
+        ['connection' => $connection, 'errorOutput' => $errorOutput] = $this->requests[$id];
+
+        return $connection->getSocket() !== null && str_contains($errorOutput, $connection->getLocalAddress() . ' Closing');
     }
 
     /**
@@ -230,9 +311,8 @@ final class BuiltInServer implements ServerInterface
      */
     private function end(int $id, Connection $connection, Process $process): void
     {
-        // The server writes it just before it closes the connection, when the response is sent and the script has ended.
-        // An exit code would not tell more: on Windows, there is none but the one of a process that was stopped.
-        $isComplete = str_contains($process->getErrorOutput(), $connection->getLocalAddress() . ' Closing');
+        // An exit code would not tell more: on Windows, there is none but the one of a process that was stopped
+        $isComplete = $this->isResponseSent($id);
 
         if ($process->isRunning()) {
             $timeout = match (true) {
@@ -247,10 +327,15 @@ final class BuiltInServer implements ServerInterface
             }
         }
 
+        if (is_file(self::getAbortedFile($this->requests[$id]['directory']))) {
+            throw new TransportException('PHP gave up the response, which nobody read for too long.');
+        }
+
         if ($isComplete) {
             // An error of the server itself, which may close the connection without reading the whole body. Windows then
             // drops what it has received: the page of the error, or the whole response.
-            $isServerError = preg_match('#' . preg_quote($connection->getLocalAddress(), '#') . ' \[(\d{3})]: #', $process->getErrorOutput(), $matches) === 1;
+            $log = (string) strstr($this->requests[$id]['errorOutput'], $connection->getLocalAddress() . ' [');
+            $isServerError = preg_match('#^\S+ \[(\d{3})]: #', $log, $matches) === 1;
 
             if (! $connection->isStarted()) {
                 if (! $isServerError) {
@@ -300,6 +385,10 @@ final class BuiltInServer implements ServerInterface
         unset($this->requests[$id]);
         self::removeDirectory($directory);
         $connection->close($errorOutput, $session, $exception);
+
+        if ($this->isShutDown && $this->requests === []) {
+            $this->shutdown();
+        }
     }
 
     /**
@@ -337,7 +426,7 @@ final class BuiltInServer implements ServerInterface
      */
     private function getErrorOutput(int $id, bool $isFiltered): string
     {
-        $output = $this->requests[$id]['process']->getErrorOutput();
+        $output = $this->requests[$id]['errorOutput'];
 
         if ($isFiltered) {
             $output = (string) preg_replace(
@@ -400,15 +489,25 @@ final class BuiltInServer implements ServerInterface
         return $directory . DIRECTORY_SEPARATOR . 'session';
     }
 
+    /**
+     * Written by the router when PHP gives up the response.
+     */
+    private static function getAbortedFile(string $directory): string
+    {
+        return $directory . DIRECTORY_SEPARATOR . 'aborted';
+    }
+
     private function getDirectory(): string
     {
-        if ($this->directory !== null) {
+        // The system can clean its temporary files. After pcntl_fork(), the other process can end first.
+        if ($this->directory !== null && is_dir($this->directory)) {
             return $this->directory;
         }
 
         $directory = (realpath(sys_get_temp_dir()) ?: sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'n5s-http-cli-' . bin2hex(random_bytes(8));
         self::createDirectory($directory);
         $this->directory = $directory;
+        $this->processId = self::getProcessId();
         self::createDirectory($directory . DIRECTORY_SEPARATOR . 'sessions');
 
         // A fatal error runs the shutdown functions and not the destructors
@@ -439,16 +538,13 @@ final class BuiltInServer implements ServerInterface
      */
     private function shutdown(): void
     {
-        // A copy of the process, made with pcntl_fork(), has this object too
-        if (self::getProcessId() !== $this->processId) {
-            return;
-        }
+        $this->isShutDown = true;
 
         foreach ($this->requests as ['connection' => $connection]) {
             $this->stop($connection);
         }
 
-        if ($this->directory !== null) {
+        if ($this->directory !== null && self::getProcessId() === $this->processId) {
             self::removeDirectory($this->directory);
             $this->directory = null;
         }

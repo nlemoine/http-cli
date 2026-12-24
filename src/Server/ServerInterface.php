@@ -31,6 +31,10 @@ interface ServerInterface
      *
      * It never throws what makes a request fail: its connection does, when it is asked for the response.
      *
+     * Without a call for more than ten seconds, PHP can give up a response that is too large for the buffers of the system.
+     * The request then fails, unless PHP was sending what was left in its output buffers at the end of the script: it says
+     * nothing of that.
+     *
      * @param float $timeout Seconds to wait at most. It can be less even if nothing happens.
      */
     public function select(float $timeout): void;
