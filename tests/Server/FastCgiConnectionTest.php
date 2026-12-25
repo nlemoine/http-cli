@@ -164,6 +164,44 @@ final class FastCgiConnectionTest extends TestCase
     }
 
     /**
+     * PHP reads until the end of the connection once the script has ended. On macOS, it could wait forever if the end came
+     * at this moment.
+     */
+    #[TestWith([''])]
+    #[TestWith(['body'])]
+    public function testEndsItsSideOfTheConnectionBeforeTheResponse(string $body): void
+    {
+        [$connection, $peer] = $this->open(new FastCgiConnection(new Request('POST', '/', [], $body), [], new TransferOptions()));
+
+        while ($connection->isSending()) {
+            $connection->write();
+        }
+
+        $this->assertConnectionEnds($peer);
+        fwrite($peer, self::record(6, "\r\nok") . self::END);
+        $this->waitForData($connection);
+        $connection->read();
+        $this->assertTrue($connection->isResponseSent());
+    }
+
+    /**
+     * PHP doesn't wait for the end of a body of a known length: the last record comes with the last bytes.
+     */
+    public function testTheEndOfTheBodyComesWithIt(): void
+    {
+        [$connection, $peer] = $this->open(new FastCgiConnection(new Request('GET', '/'), [], new TransferOptions()));
+        $connection->write();
+        $this->assertFalse($connection->isSending());
+        $this->assertStringEndsWith("\1\5\0\1\0\0\0\0", (string) fread($peer, 8192));
+
+        [$connection, $peer] = $this->open(new FastCgiConnection(new Request('PUT', '/', [], 'body'), [], new TransferOptions()));
+        $connection->write();
+        $connection->write();
+        $this->assertFalse($connection->isSending());
+        $this->assertStringEndsWith("body\1\5\0\1\0\0\0\0", (string) stream_get_contents($peer));
+    }
+
+    /**
      * The script can do it: a form is refused before its end for example.
      */
     public function testAResponseCanComeBeforeTheEndOfTheBody(): void
@@ -334,6 +372,70 @@ final class FastCgiConnectionTest extends TestCase
         } finally {
             $process->stop(0);
         }
+    }
+
+    /**
+     * The system accepts a connection for a process that is about to end too: the answer says that PHP is there.
+     */
+    public function testAsksAKeptServerWhetherItIsThere(): void
+    {
+        // The connection waits for it: another process gives each answer, then ends the request
+        $server = new Process([PHP_BINARY, '-r', <<<'PHP'
+            $server = stream_socket_server('tcp://127.0.0.1:0');
+            echo stream_socket_get_name($server, false), "\n";
+            foreach (array_slice($argv, 1) as $answer) {
+                $connection = stream_socket_accept($server, 10);
+                echo bin2hex(fread($connection, 8)), ' ';
+                fwrite($connection, hex2bin($answer));
+                if (strlen($answer) === 16) {
+                    echo bin2hex(fread($connection, 16));
+                    fwrite($connection, "\1\6\0\1\0\4\0\0\r\nok\1\3\0\1\0\x08\0\0\0\0\0\0\0\0\0\0");
+                    stream_get_contents($connection);
+                }
+                echo "\n";
+                fclose($connection);
+            }
+            PHP
+            , '010a000000000000', '', '010a0000', '010b000000000000']);
+        $server->start();
+        $server->waitUntil(static fn (string $type, string $data): bool => str_contains($server->getOutput(), "\n"));
+        $address = 'tcp://' . trim($server->getOutput());
+        $create = static fn (): FastCgiConnection => new FastCgiConnection(new Request('GET', '/'), [], new TransferOptions(), true);
+
+        $connection = $create();
+        $connection->open($address);
+        $this->assertNotNull($connection->getSocket());
+        while (! $connection->isResponseSent()) {
+            $connection->write();
+            $this->waitForData($connection);
+            $connection->read();
+        }
+        while (! $connection->isEnded()) {
+            // PHP can still use what the request has
+            $this->assertFalse($connection->isServerReady());
+            $this->waitForData($connection);
+            $connection->read();
+        }
+        $this->assertTrue($connection->isServerReady());
+
+        for ($i = 0; $i < 2; $i++) {
+            $connection = $create();
+            $connection->open($address);
+            $this->assertNull($connection->getSocket());
+            $this->assertFalse($connection->isServerReady());
+        }
+
+        $connection->open($address);
+        $this->assertNull($connection->getSocket());
+        $server->wait();
+        // The question is not about a request, and the connection can stay open after the one that follows
+        $question = '0109000000000000 ';
+        $this->assertSame([$question . '01010001000800000001010000000000', $question, $question, $question], array_slice(explode("\n", trim($server->getOutput(), "\n")), 1));
+    }
+
+    public function testAServerThatIsNotKeptIsNeverReady(): void
+    {
+        $this->assertNull($this->receive(self::record(6, "\r\n"), self::END)->isServerReady());
     }
 
     /**

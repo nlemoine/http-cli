@@ -24,6 +24,11 @@ final class ServerProcess
     public const int MAX_ERROR_OUTPUT_SIZE = 1024 * 1024;
 
     /**
+     * Where PHP listens, in the directory, when it is not on a port
+     */
+    public const string SOCKET_FILE = 's';
+
+    /**
      * Seconds left to the process to end after SIGTERM, before SIGKILL
      */
     private const float STOP_TIMEOUT = 0.3;
@@ -63,8 +68,8 @@ final class ServerProcess
      *                        Windows has none.
      */
     public function __construct(
-        array $command,
-        string $workingDirectory,
+        private readonly array $command,
+        private readonly string $workingDirectory,
         array $env,
         public readonly TemporaryDirectory $directory,
         bool $isWatched = false,
@@ -129,6 +134,27 @@ final class ServerProcess
     public function getErrorOutput(): string
     {
         return $this->errorOutput;
+    }
+
+    /**
+     * Whether both have the same command, but for the name of their directory, and start in the same place.
+     */
+    public function isSameAs(self $process): bool
+    {
+        // Not their path: the command can hold it with other characters, escaped for PHP
+        $names = [basename($this->directory->path), basename($process->directory->path)];
+
+        return $this->workingDirectory === $process->workingDirectory
+            && str_replace($names, '', $this->command) === str_replace($names, '', $process->command);
+    }
+
+    /**
+     * Forget the last request: its files, and what was written to the error output until now.
+     */
+    public function clear(): void
+    {
+        $this->directory->clear(self::SOCKET_FILE);
+        $this->errorOutput = '';
     }
 
     /**

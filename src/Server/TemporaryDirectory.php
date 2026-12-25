@@ -53,6 +53,14 @@ final readonly class TemporaryDirectory
     }
 
     /**
+     * Remove everything it holds but one file.
+     */
+    public function clear(string $keptName): void
+    {
+        self::removeContents($this->path, $this->getPath($keptName));
+    }
+
+    /**
      * Remove it with everything it holds. It does nothing when it doesn't exist: the script can remove files too.
      */
     public function remove(): void
@@ -62,6 +70,12 @@ final readonly class TemporaryDirectory
 
     private static function removeDirectory(string $directory): void
     {
+        self::removeContents($directory);
+        @rmdir($directory);
+    }
+
+    private static function removeContents(string $directory, ?string $keptPath = null): void
+    {
         try {
             // It never gives the parent directory. Read at once: removing a file while reading could skip others.
             $paths = array_keys(iterator_to_array(new FilesystemIterator($directory)));
@@ -70,13 +84,15 @@ final readonly class TemporaryDirectory
         }
 
         foreach ($paths as $path) {
+            if ($path === $keptPath) {
+                continue;
+            }
+
             if (is_dir($path) && ! is_link($path)) {
                 self::removeDirectory($path);
             } else {
                 @unlink($path);
             }
         }
-
-        @rmdir($directory);
     }
 }

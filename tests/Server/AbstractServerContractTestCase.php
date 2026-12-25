@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Server;
 
 use n5s\HttpCli\DocumentRoot\Script;
-use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
@@ -14,7 +13,6 @@ use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\TestWith;
-use Symfony\Component\Process\Exception\ProcessSignaledException;
 use Symfony\Component\Process\Process;
 
 /**
@@ -717,16 +715,6 @@ abstract class AbstractServerContractTestCase extends AbstractServerTestCase
         $this->assertLessThan(4, microtime(true) - $start);
     }
 
-    protected function createUpload(): Request
-    {
-        return new Request(
-            'POST',
-            '/',
-            [['Content-Type', 'multipart/form-data; boundary=B']],
-            "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\ncontents\r\n--B--\r\n"
-        );
-    }
-
     /**
      * Run code that uses the server in a process of its own.
      *
@@ -736,23 +724,7 @@ abstract class AbstractServerContractTestCase extends AbstractServerTestCase
      */
     protected function runCaller(string $code, array $environment = [], array $phpOptions = [], array $env = []): Process
     {
-        $server = $this->createServer()::class;
-        $process = new Process([PHP_BINARY, '-d', 'display_errors=0', ...$phpOptions, '-r', sprintf(
-            'require %s; $server = new %s(%s, [], %s); $script = new n5s\HttpCli\DocumentRoot\Script(realpath($argv[1] . "/index.php"), "/index.php"); %s',
-            var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
-            $server,
-            var_export(self::getExecutable($server), true),
-            var_export($env, true),
-            $code
-        ), $this->testDocumentRoot], $this->tempDir, $environment);
-
-        try {
-            $process->run();
-        } catch (ProcessSignaledException) {
-            // It can kill itself
-        }
-
-        return $process;
+        return $this->runCallerOf($this->createServer()::class, $code, $environment, $phpOptions, $env);
     }
 
     /**
@@ -770,16 +742,6 @@ abstract class AbstractServerContractTestCase extends AbstractServerTestCase
             if (is_file($this->tempDir . '/directory') || $timeout > 10) {
                 return $connection;
             }
-        }
-    }
-
-    protected function assertTimeout(Connection $connection, bool $isIdle): void
-    {
-        try {
-            $connection->getContent();
-            $this->fail('The request has reached its limit');
-        } catch (TimeoutException $e) {
-            $this->assertSame($isIdle, $e->isIdle());
         }
     }
 }

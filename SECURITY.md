@@ -57,6 +57,7 @@ These aren't vulnerabilities:
 
 - **Anything the executed script does on its own.** It runs with your permissions on purpose.
 - **Environment variables of the calling process.** The PHP process inherits them, like any process you start, so `getenv()` can read them, and `$_ENV` when `variables_order` contains `E`.
+- **What PHP itself keeps in a process that you choose to keep**, with `maxRequests` of `PhpCgiServer`: OPcache, APCu, persistent connections and the memory of the extensions are shared by the requests of this server, as with PHP-FPM.
 - **Variables you choose to pass to the script**, with `serverParams`, `env` or `phpOptions`.
 - **Files you choose to serve** with `StaticFiles`: the extensions you add to the content types, and the files of the directories you list in `allowedRoots`.
 - **Problems in Guzzle, Symfony HttpClient or WordPress Requests themselves.** Please report those to the project concerned.
