@@ -193,7 +193,7 @@ $options = RequestOptions::create()
 $response = $client->request('POST', '/api/endpoint', $options);
 ```
 
-`header()`, `userAgent()`, `cookie()` and `queryParam()` add a single value. A request has one body: `json()`, `formParams()`, `body()` and `multipart()` replace each other.
+`header()`, `userAgent()`, `cookie()` and `queryParam()` add a single value. A request has one body: `json()`, `formParams()`, `body()` and `multipart()` replace each other. So do `basicAuth()` and `bearerToken()`.
 
 The options are turned into an HTTP request, and PHP reads it as any other:
 
@@ -203,7 +203,7 @@ The options are turned into an HTTP request, and PHP reads it as any other:
 - A header that you set wins over the one the library would send. With another `Content-Type`, PHP doesn't read a form as a form.
 - When the `Cookie` header and `cookies()` have the same name, the script gets the value of `cookies()`.
 
-A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`. When there is no valid response, `request()` throws a `TransportException`. It is a `TimeoutException` when the time is over, and a `ConnectException` when PHP could not start or be reached: the script has not run then, so you can send the request again. The three of them are in `n5s\HttpCli\Exception`.
+A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`, and so does an option that can't be sent, such as text in `json()` that isn't in UTF-8. When there is no valid response, `request()` throws a `TransportException`. It is a `TimeoutException` when the time is over, and a `ConnectException` when PHP could not start or be reached: the script has not run then, so you can send the request again. The three of them are in `n5s\HttpCli\Exception`.
 
 ### Sessions
 
@@ -279,7 +279,7 @@ $client = new Client(
     documentRoot: '/path/to/your/app',   // Required: your app's root directory
     file: 'index.php',                   // Front controller, inside documentRoot (default: index.php)
     staticFiles: null,                   // StaticFiles to serve the files that aren't PHP scripts
-    serverParams: [],                    // Entries of $_SERVER, null removes one
+    serverParams: [],                    // Entries of $_SERVER, as strings, null removes one
     server: new BuiltInServer(           // What runs PHP
         phpExecutable: null,             // PHP binary path (auto-detected)
         phpOptions: [],                  // Arguments of the PHP binary, such as ['-d', 'memory_limit=512M']
@@ -326,7 +326,7 @@ What differs from the built-in server, and from the [differences](#behavioral-di
 - **SAPI**: `PHP_SAPI` is `cgi-fcgi`.
 - **Settings**: PHP reads `php-cgi-fcgi.ini` if there is one, or `php.ini`. On Debian and Ubuntu, it is the one of `/etc/php/8.3/cgi`, which can have other settings than the one of the command line. `phpOptions` can't change `cgi.fix_pathinfo`, `doc_root` and `user_dir`, which choose the script that runs.
 - **Environment**: `$_SERVER` also has the environment variables of PHP, and `getenv()` also has the values of the request. The variables of your process that describe a request, such as `HTTPS`, `HTTP_*` or `REMOTE_USER`, are not given to PHP. `env` can add them, except `QUERY_STRING`, `REQUEST_METHOD`, `GATEWAY_INTERFACE`, `SERVER_NAME` and `SERVER_SOFTWARE`: the constructor throws an `InvalidArgumentException`.
-- **Server parameters**: `serverParams` can't have another `SCRIPT_FILENAME`, nor `REDIRECT_URL`, `PHP_VALUE` and `PHP_ADMIN_VALUE`, which change what PHP does. PHP makes `PHP_SELF` itself, `serverParams` can't change it.
+- **Server parameters**: `serverParams` can't have another `SCRIPT_FILENAME`, nor `REDIRECT_URL`, `PHP_VALUE` and `PHP_ADMIN_VALUE`, which change what PHP does. PHP makes `PHP_SELF`, `REQUEST_TIME` and `REQUEST_TIME_FLOAT` itself, `serverParams` can't change them. It also reads the request there: `QUERY_STRING` changes `$_GET` too, and `HTTP_X_NAME` changes `getallheaders()`.
 - **Request headers**: `getallheaders()` builds the names again (`Content-Md5`). A header whose name has something else than letters, digits and `-`, and the `Proxy` one, don't reach the script. Each header must be smaller than 64 KB, the URL and each of the `serverParams` too.
 - **Reason phrase**: `header('HTTP/1.1 200 Fine')` doesn't change the one of a `200`, `header('Status: 200 Fine')` does.
 - **Large bodies**: With PHP 8.6 too, the script runs when the body is above `post_max_size`, with an empty `$_POST`.

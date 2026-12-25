@@ -53,6 +53,13 @@ final readonly class Client
             throw new InvalidArgumentException('The maximum number of connections must be at least 1.');
         }
 
+        foreach ($serverParams as $name => $value) {
+            // The types of an array are not checked when it is given
+            if ($value !== null && ! is_string($value)) {
+                throw new InvalidArgumentException(sprintf('The server parameter "%s" must be a string or null, %s given.', $name, get_debug_type($value)));
+            }
+        }
+
         if (preg_match('#^(?:[/\\\\]|[A-Za-z]:)#', $documentRoot) !== 1) {
             // Relative to the directory of the caller, while the script runs in its own one. A directory that doesn't
             // exist is reported by the request.
@@ -73,7 +80,7 @@ final readonly class Client
      *
      * Unlike send(), it gives a session to the script when the options have none: an empty one, unless the server can't.
      *
-     * @throws InvalidArgumentException When PHP would refuse the request
+     * @throws InvalidArgumentException When an option can't be sent, or when PHP would refuse the request
      * @throws TransportException When PHP can't be started, takes too long or gives no valid response
      * @throws RuntimeException When the document root doesn't exist
      */

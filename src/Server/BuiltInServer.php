@@ -76,7 +76,7 @@ final class BuiltInServer extends AbstractProcessServer
         ] + $this->env, $directory, isWatched: ServerProcess::hasShell());
 
         return $this->addWithProcess($connection, $process, [
-            self::CONTEXT_FILE => self::serialize([
+            self::CONTEXT_FILE => serialize([
                 'secret' => $secret,
                 'script' => $script->realPath,
                 // The one of the link when the script is a symbolic link, as for the other servers

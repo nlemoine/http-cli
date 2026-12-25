@@ -99,6 +99,7 @@ PHP fills them from the request. Instead of a `GlobalsHandler`:
 - The library has no exception handler any more: an uncaught exception gives an empty `500`, unless your application has a handler. The status that the script has set before is kept.
 - When PHP can't start, takes too long or gives no valid response, the client throws a `n5s\HttpCli\Exception\TransportException`. For a timeout, it is a `TimeoutException`, a child of it. They replace `\Exception`, `RuntimeException` and `ProcessSignaledException`, and extend `RuntimeException`.
 - An invalid URL or method throws an `InvalidArgumentException`. The URL starts with `http://`, `https://` or `/`.
+- A value that `json()` can't encode throws an `InvalidArgumentException`. It was a `JsonException`, which is now the previous one.
 
 ## Response
 
@@ -111,7 +112,8 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 
 ## Request options
 
-- `maxRedirects()`, `extra()`, `extras()` and `RequestOptions::toArray()` are removed. The client never followed a redirect.
+- `maxRedirects()`, `extra()`, `extras()` and `RequestOptions::toArray()` are removed. The client never followed a redirect. The constructor of `RequestOptions` has lost `maxRedirects` and `extras` too: the parameters after them have another position, so give them by name.
+- `basicAuth` and `bearerToken` can't be given together to the constructor of `RequestOptions`. The second one was ignored.
 - `timeout(0)` means no limit. It was refused.
 - The `session` property of `RequestOptions` is `null` when you don't call `session()`. It was an empty array. The script still gets an empty session.
 - `formParams()` and `multipart()` fill `$_POST` and `$_FILES` for a `POST` only. For another method, read `php://input`. With a `GET`, `formParams()` filled the query string: use `query()`.

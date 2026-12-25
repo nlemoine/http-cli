@@ -56,7 +56,12 @@ use n5s\HttpCli\Runtime\ArraySessionHandler;
         if ($value === null) {
             unset($_SERVER[$name]);
         } else {
-            $_SERVER[$name] = $value;
+            $_SERVER[$name] = match ($name) {
+                // The only two numbers that PHP gives there
+                'REQUEST_TIME' => (int) $value,
+                'REQUEST_TIME_FLOAT' => (float) $value,
+                default => $value,
+            };
         }
     }
 

@@ -23,6 +23,7 @@ final class MultipartEncoder
      *
      * @param list<MultipartPart> $parts
      * @return array{resource, string} [body, content type]
+     * @throws InvalidArgumentException When a part has no name or no contents, or a value of another type, or when PHP could not read it back
      */
     public static function encode(array $parts): array
     {
@@ -33,7 +34,8 @@ final class MultipartEncoder
             throw new RuntimeException('Failed to create the temporary stream of the multipart body');
         }
 
-        foreach ($parts as $part) {
+        foreach ($parts as $index => $part) {
+            self::checkTypes($index, $part);
             self::write($body, "--{$boundary}\r\n" . implode("\r\n", self::encodeHeaders($part)) . "\r\n\r\n");
             self::write($body, $part['contents']);
             self::write($body, "\r\n");
@@ -43,6 +45,36 @@ final class MultipartEncoder
         rewind($body);
 
         return [$body, 'multipart/form-data; boundary=' . $boundary];
+    }
+
+    /**
+     * The types of an array are not checked when it is given.
+     */
+    private static function checkTypes(int|string $index, mixed $part): void
+    {
+        if (! is_array($part)) {
+            throw new InvalidArgumentException(sprintf('The part %s must be an array, %s given.', $index, get_debug_type($part)));
+        }
+
+        foreach (['name', 'contents', 'filename'] as $key) {
+            $value = $part[$key] ?? null;
+
+            if (! is_string($value) && ! ($key === 'filename' && $value === null)) {
+                throw new InvalidArgumentException(sprintf('The "%s" of the part %s must be a string, %s given.', $key, $index, get_debug_type($value)));
+            }
+        }
+
+        $headers = $part['headers'] ?? [];
+
+        if (! is_array($headers)) {
+            throw new InvalidArgumentException(sprintf('The "headers" of the part %s must be an array, %s given.', $index, get_debug_type($headers)));
+        }
+
+        foreach ($headers as $name => $value) {
+            if (! is_string($value)) {
+                throw new InvalidArgumentException(sprintf('The header "%s" of the part %s must be a string, %s given.', $name, $index, get_debug_type($value)));
+            }
+        }
     }
 
     /**
