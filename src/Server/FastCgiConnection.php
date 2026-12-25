@@ -34,10 +34,19 @@ final class FastCgiConnection extends Connection
 
     private const int STDERR = 7;
 
+    private const int GET_VALUES = 9;
+
+    private const int GET_VALUES_RESULT = 10;
+
     /**
      * Role of a server that answers with a response
      */
     private const int RESPONDER = 1;
+
+    /**
+     * Flag of a connection that PHP keeps open after the request
+     */
+    private const int KEEP_CONNECTION = 1;
 
     /**
      * PHP runs one request at a time on a connection
@@ -54,9 +63,25 @@ final class FastCgiConnection extends Connection
     private const array NOT_LISTENING_ERRORS = [2, 61, 111];
 
     /**
+     * Seconds left to a process that has nothing to do to say that it is there. Nothing else goes on meanwhile, but only a
+     * process that something has suspended needs more than an instant.
+     */
+    private const int ANSWER_TIMEOUT = 1;
+
+    /**
+     * Bytes of the body that were not in the buffer yet
+     */
+    private int $remainingLength;
+
+    /**
      * Whether the record that ends the body is in the buffer
      */
     private bool $isBodyEnded = false;
+
+    /**
+     * Whether PHP was told that nothing else will come
+     */
+    private bool $isInputEnded = false;
 
     /**
      * The start of a record whose end has not arrived
@@ -69,10 +94,15 @@ final class FastCgiConnection extends Connection
 
     /**
      * @param array<string, string> $params What a web server tells PHP about the request
+     * @param bool $isServerKept Whether PHP gets other requests, on other connections
      * @throws InvalidArgumentException When FastCGI can't send them
      */
-    public function __construct(Request $request, array $params, TransferOptions $options)
-    {
+    public function __construct(
+        Request $request,
+        array $params,
+        TransferOptions $options,
+        private readonly bool $isServerKept = false
+    ) {
         parent::__construct($request, $options, new ResponseParser($request->method, isStatusLineOptional: true));
 
         // PHP reads that many bytes, whatever arrives
@@ -82,12 +112,16 @@ final class FastCgiConnection extends Connection
             $params['CONTENT_LENGTH'] = (string) $this->contentLength;
         }
 
-        // Without the flag that keeps the connection open after the request
-        $this->buffer = self::createRecord(self::BEGIN_REQUEST, pack('nCx5', self::RESPONDER, 0)) . self::encodeParams($params);
+        $this->buffer = self::createRecord(self::BEGIN_REQUEST, pack('nCx5', self::RESPONDER, $isServerKept ? self::KEEP_CONNECTION : 0)) . self::encodeParams($params);
+        $this->remainingLength = (int) $this->contentLength;
+
+        if ($this->remainingLength === 0) {
+            $this->buffer .= $this->encode('');
+        }
     }
 
     /**
-     * It does nothing when PHP doesn't listen yet: the file of the socket exists before.
+     * It does nothing when PHP doesn't listen yet, the file of the socket exists before, or when it no longer does.
      *
      * @param string $address As for stream_socket_client()
      * @throws ConnectException
@@ -99,6 +133,12 @@ final class FastCgiConnection extends Connection
 
         try {
             $this->connect($address);
+
+            // The system accepts the connection for a process that is about to end, and nobody could tell whether the script
+            // has run. With an answer, PHP is there, and waits for the request on this connection.
+            if ($this->isServerKept && ! $this->isAnswered()) {
+                $this->disconnect();
+            }
         } catch (ConnectException $e) {
             if (! in_array($e->getCode(), self::NOT_LISTENING_ERRORS, true)) {
                 throw $e;
@@ -106,6 +146,26 @@ final class FastCgiConnection extends Connection
         } finally {
             restore_error_handler();
         }
+    }
+
+    /**
+     * It ends our side of the connection once everything is sent: PHP reads until there, before it ends or takes another
+     * request. Not later, once the response is there: on macOS, a process that starts to read at the very moment of the end
+     * can wait forever.
+     */
+    public function write(): void
+    {
+        parent::write();
+        $socket = $this->getSocket();
+
+        if ($socket === null || $this->isInputEnded || $this->isSending()) {
+            return;
+        }
+
+        $this->isInputEnded = true;
+        // To close the socket is not enough: a process started meanwhile has a copy of it. Silenced: PHP may have closed it.
+        // Not STREAM_SHUT_RDWR, which does nothing on macOS.
+        @stream_socket_shutdown($socket, STREAM_SHUT_WR);
     }
 
     public function isStarted(): bool
@@ -122,6 +182,15 @@ final class FastCgiConnection extends Connection
     }
 
     /**
+     * PHP closes its side of the connection once it has freed the memory of the request and removed its uploads. The one of
+     * a copy that the script has made with pcntl_fork() stays open: PHP may then not have ended the request.
+     */
+    public function isServerReady(): ?bool
+    {
+        return $this->isServerKept ? $this->isResponseSent && $this->isEnded() : null;
+    }
+
+    /**
      * What came with the response, without what the script wrote to php://stderr itself.
      */
     public function getStderr(): string
@@ -135,13 +204,16 @@ final class FastCgiConnection extends Connection
             return '';
         }
 
-        // An empty record says that this is the end
-        $this->isBodyEnded = $data === '';
+        $contents = $data === '' ? [] : str_split($data, self::MAX_CONTENT_SIZE);
+        $this->remainingLength -= strlen($data);
 
-        return implode('', array_map(
-            static fn (string $content): string => self::createRecord(self::STDIN, $content),
-            $data === '' ? [''] : str_split($data, self::MAX_CONTENT_SIZE)
-        ));
+        if ($this->remainingLength <= 0 || $data === '') {
+            // An empty record says that this is the end
+            $this->isBodyEnded = true;
+            $contents[] = '';
+        }
+
+        return implode('', array_map(static fn (string $content): string => self::createRecord(self::STDIN, $content), $contents));
     }
 
     protected function decode(string $data): void
@@ -182,6 +254,24 @@ final class FastCgiConnection extends Connection
     }
 
     /**
+     * Ask PHP for none of its settings: it does nothing else than the answer.
+     */
+    private function isAnswered(): bool
+    {
+        $socket = $this->getSocket();
+
+        if ($socket === null || @fwrite($socket, self::createRecord(self::GET_VALUES, '', 0)) !== self::HEADER_SIZE) {
+            return false;
+        }
+
+        $read = [$socket];
+        $write = $except = null;
+
+        return @stream_select($read, $write, $except, self::ANSWER_TIMEOUT) === 1
+            && @fread($socket, self::HEADER_SIZE) === self::createRecord(self::GET_VALUES_RESULT, '', 0);
+    }
+
+    /**
      * @throws TransportException
      */
     private function end(string $content): void
@@ -200,14 +290,6 @@ final class FastCgiConnection extends Connection
         $this->isResponseSent = true;
         $this->isBodyEnded = true;
         $this->buffer = '';
-        $socket = $this->getSocket();
-
-        if ($socket !== null) {
-            // PHP reads until the end of the connection, before it ends or takes another request. To close the socket is
-            // not enough: a process started meanwhile has a copy of it. Silenced: PHP may have closed it. Not
-            // STREAM_SHUT_RDWR, which does nothing on macOS.
-            @stream_socket_shutdown($socket, STREAM_SHUT_WR);
-        }
     }
 
     /**
@@ -246,8 +328,11 @@ final class FastCgiConnection extends Connection
         return $length < 128 ? chr($length) : pack('N', $length | 0x80000000);
     }
 
-    private static function createRecord(int $type, string $content): string
+    /**
+     * @param int $id 0 for a record that is not about a request
+     */
+    private static function createRecord(int $type, string $content, int $id = self::REQUEST_ID): string
     {
-        return pack('CCnnCx', self::VERSION, $type, self::REQUEST_ID, strlen($content), 0) . $content;
+        return pack('CCnnCx', self::VERSION, $type, $id, strlen($content), 0) . $content;
     }
 }

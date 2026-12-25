@@ -269,7 +269,7 @@ use n5s\HttpCli\Server\PhpCgiServer;
 $client = new Client('/path/to/your/app', server: new PhpCgiServer());
 ```
 
-It has the same three parameters. The library never takes it by itself.
+It has the same three parameters, and `maxRequests`, which [keeps the processes](#keeping-the-processes). The library never takes it by itself.
 
 What it brings:
 
@@ -280,7 +280,7 @@ What it brings:
 - PHP ends with your process, even when a `kill -9` ends it. Only temporary files are left then. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends.
 - PHP waits for a client that is busy, it never gives up a large response.
 
-It is not faster: each request starts a new process with both servers, and `php-cgi` takes some milliseconds more.
+It is not faster by default: each request starts a new process with both servers, and `php-cgi` takes some milliseconds more. It is much faster when you [keep the processes](#keeping-the-processes).
 
 `php-cgi` must be installed. Without a `phpExecutable`, the client looks for it next to the PHP that runs, then in the directory where PHP was installed, but not in the `PATH`, which can have another version. On Debian and Ubuntu, it is in a package such as `php8.3-cgi`. The official Docker images of PHP have it in the `cli` variant only, and Homebrew always installs it. When it is missing, the first request throws a `ConnectException`. It doesn't work on Windows, where the constructor throws a `LogicException`.
 
@@ -298,6 +298,35 @@ What differs from the built-in server, and from the [differences](#behavioral-di
 - **Temporary directory**: The path of a socket is short, about 100 bytes. When the real path of the temporary directory has more than about 60 bytes, the request throws a `ConnectException`.
 - **Streaming**: PHP keeps up to 8 KB of output until `flush()` or the end of the script, even with `output_buffering=0`. With PHP 8.3, a `flush()` before any output doesn't send the headers.
 
+### Keeping the Processes
+
+Most of the time of a small request is the start of PHP. `PhpCgiServer` can keep its processes for the next requests, as PHP-FPM does:
+
+```php
+$client = new Client('/path/to/your/app', server: new PhpCgiServer(maxRequests: 500));
+```
+
+`maxRequests` is the number of requests that a process answers before a new one replaces it: `1` by default, `0` for no limit. Use it when you send many requests from the same PHP process, in a test suite or a crawler for example: a small script then answers in less than a millisecond, instead of about 15 on Linux and 190 on macOS. The first request is not faster.
+
+A script starts as in a new process: PHP removes the variables, the classes, the session, the uploads and the changes of `ini_set()` after each request. It also sees your files as they are now: the change of a script, of the target of a link or of a `.user.ini` file is there at the next request.
+
+What a process keeps, as with PHP-FPM:
+
+- The scripts that OPcache has compiled, the APCu cache, the persistent connections to a database, and what other extensions hold in memory. When one of your tests must not see what another one has left there, keep `maxRequests: 1` for it.
+- Its environment and its `php.ini`: the processes that are already started don't see that you change them. Create another server.
+- What a script changes in the process itself with the `posix_*`, `pcntl_*` and `proc_nice()` functions: its priority, its limits, the signals it blocks.
+
+What to know:
+
+- **Memory**: The processes stay as long as the server does, so usually as long as the client, even when they have nothing to do. A client that has sent six requests at once keeps six processes, of about 30 MB each for a small script, and 50 to 75 MB with a framework. They end with your process, or when you `unset()` the client.
+- **Number of processes**: `maxHostConnections` is also the largest number of processes. Only the callbacks that send requests can have more of them, and these ones stop as soon as a request ends. When two clients share a server, a request stops the processes above the limit of its own client.
+- **Your open files**: A process of PHP also gets the files and the sockets that are open in yours when it starts, and keeps them open. A file that you lock with `flock()` stays locked after `fclose()`, unless you call `flock($file, LOCK_UN)` before. A port that you listen on stays in use until the process ends.
+- **Who gets which process**: A process always has the same document root, and runs either the requests that have a session, the ones of `Client::request()`, or the ones that have none, as with the [adapters](#framework-adapters). When you mix them, there are more processes to start.
+- **Requests that fail**: A timeout, a `cancel()` or a crash stops the process of this request, not the other ones. When a process has ended while it was waiting, a new one gets the request. A script never runs twice.
+- **Settings**: The library sets `opcache.enable=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, `opcache.file_update_protection=2`, `opcache.revalidate_path=1`, `realpath_cache_size=0` and `user_ini.cache_ttl=-1`, and disables `opcache.preload`, `opcache.file_cache` and `opcache.jit`. `phpOptions` can change them again. If no link changes while the server lives, `'-d', 'opcache.revalidate_path=0'` saves some milliseconds with a framework. OPcache looks at the time of a file: if you replace a file with another one that has exactly the same time, add `'-d', 'opcache.enable=0'`.
+- **Programs that a script leaves behind**: What they write to the error output can be in the one of another request.
+- **`pcntl_fork()` in a script**: The copy must end with `posix_kill(getmypid(), SIGKILL)`. With `exit`, it waits for other requests, as `php-cgi` does, and nobody stops it.
+
 ### Requests at the Same Time
 
 With Guzzle, Symfony HttpClient and WordPress Requests, a client runs 6 PHP processes at once by default. The other requests wait for their turn, in the order they were started. The wait doesn't count in the timeouts, so you can start as many requests as you want.
@@ -308,7 +337,7 @@ No option limits the wait itself. A synchronous request waits for all the ones y
 
 ### PHP Settings
 
-For `php-cgi`, see also [Choosing the Server](#choosing-the-server). The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0`, `display_errors=0` and `log_errors=1`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
+For `php-cgi`, see also [Choosing the Server](#choosing-the-server). The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` (except when you [keep the processes](#keeping-the-processes)), `display_errors=0` and `log_errors=1`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
 
 Leave `display_errors` off, as in production: PHP answers a fatal error with a `500` only when it doesn't display it. The message is in `getErrorOutput()`, unless your `error_log` setting sends it elsewhere.
 
@@ -471,12 +500,12 @@ Running PHP for each request, with its built-in server, comes with some limitati
 
 | Feature | Reason |
 |---------|--------|
-| Persistent connections, keep-alive | Each request starts a new PHP process |
+| Persistent connections, keep-alive | Each request has its own connection to PHP |
 | HTTP/2, HTTP/3, WebSockets | The built-in server of PHP doesn't have them |
 | Real SSL/TLS | No actual HTTPS handshake (URLs are parsed, not connected) |
 | Output streaming, Server-Sent Events | You get the response once the script is over. With Guzzle, `sink`, `on_headers` and `progress` get it while the script runs |
 | `fastcgi_finish_request()` | FPM-specific function |
-| APCu user cache, OPcache | Each process starts fresh |
+| APCu user cache, OPcache | Each request starts a new PHP process, unless you [keep them](#keeping-the-processes) |
 
 ### Behavioral Differences
 
@@ -501,7 +530,7 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **Large responses**: PHP gives up a large response that nobody reads for ten seconds. It only concerns the [adapters](#framework-adapters), when your process is busy with something else.
 - **Network**: PHP must be able to listen on `127.0.0.1`, which some containers and sandboxes forbid.
 - **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file. A directory is not resolved to its `index.html`.
-- **Performance**: Starting PHP for each request takes time, but there is no DNS resolution, TLS handshake or network latency.
+- **Performance**: Starting PHP for each request takes time, unless you [keep the processes](#keeping-the-processes), but there is no DNS resolution, TLS handshake or network latency.
 
 ## License
 

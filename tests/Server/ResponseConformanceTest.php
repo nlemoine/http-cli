@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Tests\Server;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -124,13 +125,19 @@ final class ResponseConformanceTest extends AbstractServerTestCase
     #[DataProvider('provideNames')]
     public function testTheResponseIsTheOneOfAWebServer(string $server, string $name): void
     {
-        $connection = $this->send(
-            self::createServerOf($server, RequestConformanceTest::PHP_OPTIONS),
-            self::createRequest($name),
-        );
-        $response = self::normalize($connection->getStatusCode(), $connection->getHeaders(), $connection->getContent(), $this->getDocumentRoot());
+        $this->assertTheResponseIsTheOneOfAWebServer(self::createServerOf($server, RequestConformanceTest::PHP_OPTIONS), $name);
+    }
 
-        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES[$server], $name), $response);
+    /**
+     * All of them in the same process, twice: a script must not change the response of another one.
+     */
+    public function testTheResponsesAreTheSameWithAKeptProcess(): void
+    {
+        $server = self::createServerOf(PhpCgiServer::class, RequestConformanceTest::PHP_OPTIONS, maxRequests: 0);
+
+        foreach ([...self::getScripts(), ...array_reverse(self::getScripts())] as $name) {
+            $this->assertTheResponseIsTheOneOfAWebServer($server, $name);
+        }
     }
 
     public function testEveryScriptHasARecordedResult(): void
@@ -228,6 +235,14 @@ final class ResponseConformanceTest extends AbstractServerTestCase
     protected function getDocumentRoot(): string
     {
         return self::DIRECTORY . 'public';
+    }
+
+    private function assertTheResponseIsTheOneOfAWebServer(ServerInterface $server, string $name): void
+    {
+        $connection = $this->send($server, self::createRequest($name));
+        $response = self::normalize($connection->getStatusCode(), $connection->getHeaders(), $connection->getContent(), $this->getDocumentRoot());
+
+        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES[$server::class], $name), $response, $name);
     }
 
     /**

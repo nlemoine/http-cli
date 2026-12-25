@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -253,16 +254,20 @@ final class RequestConformanceTest extends AbstractServerTestCase
     #[DataProvider('provideNames')]
     public function testTheScriptSeesTheRequestAsBehindAWebServer(string $server, string $name): void
     {
-        try {
-            $connection = $this->send(self::createServerOf($server, self::PHP_OPTIONS), self::getRequests()[$name]());
-            $seen = self::normalize($connection->getStatusCode(), $connection->getContent());
-        } catch (InvalidArgumentException $e) {
-            $seen = [
-                'exception' => $e->getMessage(),
-            ];
-        }
+        $this->assertTheScriptSeesTheRequestAsBehindAWebServer(self::createServerOf($server, self::PHP_OPTIONS), $name);
+    }
 
-        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES[$server], $name), $seen);
+    /**
+     * All of them in the same process, twice: a request must leave nothing to another one.
+     */
+    public function testTheRequestsAreTheSameWithAKeptProcess(): void
+    {
+        $server = self::createServerOf(PhpCgiServer::class, self::PHP_OPTIONS, maxRequests: 0);
+        $names = array_keys(self::getRequests());
+
+        foreach ([...$names, ...array_reverse($names)] as $name) {
+            $this->assertTheScriptSeesTheRequestAsBehindAWebServer($server, $name);
+        }
     }
 
     public function testEveryRequestHasARecordedResult(): void
@@ -318,6 +323,20 @@ final class RequestConformanceTest extends AbstractServerTestCase
     protected function getDocumentRoot(): string
     {
         return self::DIRECTORY . 'public';
+    }
+
+    private function assertTheScriptSeesTheRequestAsBehindAWebServer(ServerInterface $server, string $name): void
+    {
+        try {
+            $connection = $this->send($server, self::getRequests()[$name]());
+            $seen = self::normalize($connection->getStatusCode(), $connection->getContent());
+        } catch (InvalidArgumentException $e) {
+            $seen = [
+                'exception' => $e->getMessage(),
+            ];
+        }
+
+        $this->assertSame(self::applyDifferences(self::getRecordedResults()[$name], self::ACCEPTED_DIFFERENCES[$server::class], $name), $seen, $name);
     }
 
     /**

@@ -231,6 +231,14 @@ abstract class Connection
     }
 
     /**
+     * Whether the server has ended the request and can take another one. Null when it will not say it.
+     */
+    public function isServerReady(): ?bool
+    {
+        return null;
+    }
+
+    /**
      * @return float Seconds since something was sent or received, the end of the response included
      */
     public function getIdleTime(): float
@@ -274,11 +282,7 @@ abstract class Connection
      */
     public function close(string $errorOutput = '', ?array $session = null, ?Throwable $exception = null): void
     {
-        if ($this->socket !== null) {
-            fclose($this->socket);
-            $this->socket = null;
-        }
-
+        $this->disconnect();
         $this->body = $this->buffer = '';
         $this->errorOutput = $errorOutput;
         $this->session = $session;
@@ -373,6 +377,14 @@ abstract class Connection
         stream_set_chunk_size($socket, self::CHUNK_SIZE);
         $this->socket = $socket;
         $this->lastActivityTime = self::getTime();
+    }
+
+    protected function disconnect(): void
+    {
+        if ($this->socket !== null) {
+            fclose($this->socket);
+            $this->socket = null;
+        }
     }
 
     private function getResponse(): ResponseParser

@@ -14,7 +14,7 @@ use Throwable;
 use WeakReference;
 
 /**
- * Starts a process of PHP for each request, in the order of their turns, and moves the requests together. A child class
+ * Gives a process of PHP to each request, in the order of their turns, and moves the requests together. A child class
  * knows how PHP is started, and how it says that it listens and that a response is over.
  *
  * Nothing is left when the current process ends, even with a fatal error, unless a signal kills it.
@@ -53,6 +53,8 @@ abstract class AbstractServer implements ServerInterface
      */
     private ?TemporaryDirectory $directory = null;
 
+    private IdleProcessPool $idleProcesses;
+
     /**
      * ID of the process that has created the directory. A copy of it, made with pcntl_fork(), has this object too.
      */
@@ -75,6 +77,8 @@ abstract class AbstractServer implements ServerInterface
         if ($phpExecutable === '') {
             throw new InvalidArgumentException('The PHP executable must not be empty.');
         }
+
+        $this->idleProcesses = new IdleProcessPool();
     }
 
     public function __destruct()
@@ -83,12 +87,13 @@ abstract class AbstractServer implements ServerInterface
     }
 
     /**
-     * A clone has the same parameters, but neither the requests nor the files of the original.
+     * A clone has the same parameters, but neither the requests, the processes nor the files of the original.
      */
     public function __clone()
     {
         $this->requests = [];
         $this->directory = null;
+        $this->idleProcesses = new IdleProcessPool();
     }
 
     /**
@@ -245,8 +250,8 @@ abstract class AbstractServer implements ServerInterface
             try {
                 $this->startProcess($id);
             } catch (Throwable $e) {
+                $this->requests[$id]['process']->stop();
                 unset($this->requests[$id]);
-                $process->stop();
 
                 throw $e;
             }
@@ -358,18 +363,48 @@ abstract class AbstractServer implements ServerInterface
     }
 
     /**
+     * The requests that have a process, without the ones whose callback runs.
+     */
+    private function countRunningRequests(): int
+    {
+        return count(array_filter($this->getStartedIds(), fn (int $id): bool => ! $this->requests[$id]['connection']->isInCallback()));
+    }
+
+    /**
+     * Give a process to a request that has its turn.
+     *
      * @throws TransportException
      */
     private function startProcess(int $id): void
     {
-        ['connection' => $connection, 'process' => $process, 'files' => $files] = $this->requests[$id];
+        ['connection' => $connection, 'process' => $newProcess, 'files' => $files, 'maxHostConnections' => $maxHostConnections] = $this->requests[$id];
         $connection->startTimer();
-        $process->start();
+
+        while (($process = $this->idleProcesses->take($newProcess)) !== null) {
+            $this->requests[$id]['process'] = $process;
+            $this->connect($connection, $process);
+
+            if ($connection->getSocket() !== null) {
+                break;
+            }
+
+            // It has ended before it could get anything of this request
+            $process->stop();
+        }
+
+        if ($process === null) {
+            $this->requests[$id]['process'] = $process = $newProcess;
+            $process->start();
+            $this->idleProcesses->reduce($maxHostConnections - $this->countRunningRequests());
+        }
 
         // PHP reads them when it gets the request
         foreach ($files as $name => $contents) {
             $process->directory->write($name, $contents);
         }
+
+        // Not when the caller waits for the response, which can be later: PHP can already work
+        $connection->write();
     }
 
     private function update(int $id): void
@@ -438,8 +473,9 @@ abstract class AbstractServer implements ServerInterface
             return;
         }
 
-        // Another program can keep the connection open, when the script has started one
-        if ($connection->isEnded() || ($isSent && $connection->getIdleTime() > 0.1)) {
+        // Another program can keep the connection open, when the script has started one. A process that is kept has more
+        // time: it only closes the connection when it is ready, and costs more to replace.
+        if ($connection->isEnded() || ($isSent && $connection->getIdleTime() > ($connection->isServerReady() === null ? 0.1 : self::CLOSE_TIMEOUT))) {
             $this->end($id, $connection, $process);
 
             return;
@@ -464,6 +500,8 @@ abstract class AbstractServer implements ServerInterface
         if ($process->isRunning()) {
             $timeout = match (true) {
                 ! $isComplete => self::CLOSE_TIMEOUT,
+                // It waits for another request
+                $connection->isServerReady() === true => 0.0,
                 // The process never ends by itself there
                 DIRECTORY_SEPARATOR === '\\' => 0.0,
                 default => self::EXIT_TIMEOUT,
@@ -487,7 +525,7 @@ abstract class AbstractServer implements ServerInterface
     }
 
     /**
-     * Stop the process of a request, and give the result to its connection.
+     * Stop the process of a request, or keep it for another one, and give the result to its connection.
      */
     private function close(int $id, ?Throwable $exception = null): void
     {
@@ -495,12 +533,23 @@ abstract class AbstractServer implements ServerInterface
             return;
         }
 
-        ['connection' => $connection, 'process' => $process] = $this->requests[$id];
+        ['connection' => $connection, 'process' => $process, 'maxHostConnections' => $maxHostConnections] = $this->requests[$id];
+        $isKept = $connection->isServerReady() === true;
         $session = $exception === null ? $this->readSession($id) : null;
         unset($this->requests[$id]);
-        // It gives the rest of the error output too
-        $process->stop();
+
+        if (! $isKept) {
+            // It gives the rest of the error output too
+            $process->stop();
+        }
+
         $errorOutput = $this->getErrorOutput($connection, $process);
+
+        if ($isKept) {
+            $this->idleProcesses->add($process);
+            $this->idleProcesses->reduce($maxHostConnections - $this->countRunningRequests());
+        }
+
         $connection->close($errorOutput, $session, $exception);
 
         if ($this->isShutDown && $this->requests === []) {
@@ -570,6 +619,8 @@ abstract class AbstractServer implements ServerInterface
         foreach ($this->requests as ['connection' => $connection]) {
             $this->stop($connection);
         }
+
+        $this->idleProcesses->reduce(0);
 
         if ($this->directory !== null && ServerProcess::getCallerId() === $this->processId) {
             $this->directory->remove();
