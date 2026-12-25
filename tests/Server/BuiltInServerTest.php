@@ -752,12 +752,20 @@ final class BuiltInServerTest extends AbstractServerContractTestCase
     public function testALongUrl(): void
     {
         $this->createTestFile('index', '<?php echo md5($_GET["a"]), " ", md5($_SERVER["REQUEST_URI"]), " ", md5($_SERVER["QUERY_STRING"]);');
-        // The server of PHP 8.3 closes the connection above 16 KB
-        $query = 'a=' . str_repeat('b', PHP_VERSION_ID < 80400 ? 15_000 : 70_000);
+        $query = 'a=' . str_repeat('b', 70_000);
 
         $connection = $this->send($this->createServer(), new Request('GET', '/?' . $query));
 
         $this->assertSame(md5(substr($query, 2)) . ' ' . md5('/?' . $query) . ' ' . md5($query), $connection->getContent());
+    }
+
+    public function testALongPath(): void
+    {
+        $this->createTestFile('index', '<?php echo md5($_SERVER["REQUEST_URI"]);');
+        // The server closes the connection above 16 KB with PHP 8.3, and before 8.4.29, 8.5.14 and 8.6.1
+        $path = '/' . str_repeat('b', 15_000);
+
+        $this->assertSame(md5($path), $this->send($this->createServer(), new Request('GET', $path))->getContent());
     }
 
     /**
