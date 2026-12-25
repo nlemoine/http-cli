@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use InvalidArgumentException;
+use LogicException;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Exception\TimeoutException;
@@ -1466,6 +1467,16 @@ class ClientTest extends AbstractHttpCliTestCase
             public function __construct(
                 private readonly bool $supportsSession,
             ) {
+            }
+
+            public function isAvailable(): bool
+            {
+                throw new LogicException('Not used');
+            }
+
+            public function checkAvailability(): void
+            {
+                throw new LogicException('Not used');
             }
 
             public function supportsSession(): bool

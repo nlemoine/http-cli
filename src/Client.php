@@ -116,7 +116,7 @@ final readonly class Client
     {
         // Whatever the URL gives: a missing script has no session to change, but its response would have one
         if ($options->session !== null && ! $this->server->supportsSession()) {
-            throw new InvalidArgumentException(sprintf('%s can not give a session to the script, PHP keeps its own ones there: send the cookie of the session, or use another server.', $this->server::class));
+            throw new InvalidArgumentException('The server can not give a session to the script, PHP-FPM keeps its own ones: send the cookie of the session, or use another server.');
         }
 
         $path = Url::parse($request->url)->path;

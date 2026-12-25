@@ -283,7 +283,7 @@ What `PhpCgiServer` brings:
 
 It is not faster by default: each request starts a new process with both servers, and `php-cgi` takes some milliseconds more. It is much faster when you [keep the processes](#keeping-the-processes).
 
-`php-cgi` must be installed. Without a `phpExecutable`, the client looks for it next to the PHP that runs, then in the directory where PHP was installed, but not in the `PATH`, which can have another version. On Debian and Ubuntu, it is in a package such as `php8.3-cgi`. The official Docker images of PHP have it in the `cli` variant only, and Homebrew always installs it. When it is missing, the first request throws a `ConnectException`. It doesn't work on Windows, where the constructor throws a `LogicException`.
+`php-cgi` must be installed. Without a `phpExecutable`, the client looks for it next to the PHP that runs, then in the directory where PHP was installed, but not in the `PATH`, which can have another version. On Debian and Ubuntu, it is in a package such as `php8.3-cgi`. The official Docker images of PHP have it in the `cli` variant only, and Homebrew always installs it. When it is missing, and on Windows, where it doesn't work, the first request throws a `ConnectException`.
 
 What differs from the built-in server, and from the [differences](#behavioral-differences) below:
 

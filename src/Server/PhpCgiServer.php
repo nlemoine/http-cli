@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Server;
 
 use InvalidArgumentException;
-use LogicException;
 use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
@@ -15,7 +14,8 @@ use n5s\HttpCli\Request\TransferOptions;
 /**
  * Runs the scripts with `php-cgi`, over FastCGI, on a Unix socket that only the current user can open.
  *
- * Its constructor is public API, its methods are internal: a user chooses a server for a client, he doesn't write one.
+ * Its constructor and isAvailable() are public API, its other methods are internal: a user chooses a server for a client,
+ * he doesn't write one.
  *
  * No process is left when the current one ends, even when a signal kills it. The private directory then stays. A copy that
  * a script has made with pcntl_fork() can stay too.
@@ -81,7 +81,6 @@ final class PhpCgiServer extends AbstractProcessServer
      * @param int $maxRequests Requests that a process of PHP answers before another one replaces it, 0 for no limit. With
      *                         more than one, the processes stay until the server is destroyed.
      * @throws InvalidArgumentException
-     * @throws LogicException On Windows
      */
     public function __construct(
         ?string $phpExecutable = null,
@@ -89,11 +88,6 @@ final class PhpCgiServer extends AbstractProcessServer
         array $env = [],
         private readonly int $maxRequests = 1,
     ) {
-        if (DIRECTORY_SEPARATOR === '\\') {
-            // It has to listen on a port there, where any user of the machine can make it run any file
-            throw new LogicException('PhpCgiServer does not work on Windows. Use BuiltInServer, the default one.');
-        }
-
         foreach (self::REFUSED_VARIABLES as $name) {
             if (($env[$name] ?? false) !== false) {
                 throw new InvalidArgumentException(sprintf('php-cgi can not have the environment variable %s: it describes a request. The server parameters of the client can.', $name));
@@ -110,8 +104,23 @@ final class PhpCgiServer extends AbstractProcessServer
     /**
      * @internal
      */
+    public function checkAvailability(): void
+    {
+        parent::checkAvailability();
+        // It throws when it is too long
+        self::getSocketPath(self::chooseProcessDirectory(self::chooseDirectory()));
+
+        if (! ServerProcess::hasShell()) {
+            throw new ConnectException('PhpCgiServer needs /bin/sh, which is missing or hidden by the open_basedir setting.');
+        }
+    }
+
+    /**
+     * @internal
+     */
     public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
+        $this->checkSystem();
         $connection = new FastCgiConnection($request, ServerParams::toCgi($request, $script, $documentRoot, $serverParams), $options, $this->maxRequests !== 1);
         $directory = $this->getProcessDirectory();
         $process = new ServerProcess([
@@ -156,6 +165,43 @@ final class PhpCgiServer extends AbstractProcessServer
         return substr($connection->getStderr() . $process->getErrorOutput(), -ServerProcess::MAX_ERROR_OUTPUT_SIZE);
     }
 
+    protected function checkSystem(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            // It has to listen on a port there, where any user of the machine can make it run any file
+            throw new ConnectException('PhpCgiServer does not work on Windows. Use BuiltInServer, the default one.');
+        }
+
+        parent::checkSystem();
+    }
+
+    /**
+     * Never the one of the PATH, which can be another version of PHP.
+     */
+    protected function findPhpExecutable(): string
+    {
+        // The current process can be a php-fpm, or a web server that has no binary of PHP. Silenced: open_basedir can forbid
+        // to look there.
+        $php = @is_file(PHP_BINARY) ? PHP_BINARY : null;
+        $version = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
+        $names = preg_match('/^php(?:-cgi|-fpm)?([\d.]*)$/D', basename((string) $php), $matches) === 1 ? ['php-cgi' . $matches[1]] : ['php-cgi' . $version, 'php-cgi'];
+
+        foreach ($php === null ? [PHP_BINDIR] : [dirname($php), PHP_BINDIR] as $directory) {
+            foreach ($names as $name) {
+                if (@is_executable($directory . '/' . $name)) {
+                    return $directory . '/' . $name;
+                }
+            }
+        }
+
+        throw new ConnectException(sprintf(
+            'php-cgi was not found %sin %s. Install it (Debian and Ubuntu: php%s-cgi; the Docker images of PHP have it in the "cli" variant only), or give its path to PhpCgiServer.',
+            $php === null ? '' : 'next to ' . $php . ' nor ',
+            PHP_BINDIR,
+            $version
+        ));
+    }
+
     /**
      * @throws ConnectException
      */
@@ -189,38 +235,5 @@ final class PhpCgiServer extends AbstractProcessServer
             'PHP_FCGI_BACKLOG' => false,
             'FCGI_WEB_SERVER_ADDRS' => false,
         ] + $this->env + array_fill_keys($names, false);
-    }
-
-    /**
-     * Never the one of the PATH, which can be another version of PHP.
-     *
-     * @throws ConnectException
-     */
-    private function getPhpExecutable(): string
-    {
-        if ($this->phpExecutable !== null) {
-            return $this->phpExecutable;
-        }
-
-        // The current process can be a php-fpm, or a web server that has no binary of PHP. Silenced: open_basedir can forbid
-        // to look there.
-        $php = @is_file(PHP_BINARY) ? PHP_BINARY : null;
-        $version = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
-        $names = preg_match('/^php(?:-cgi|-fpm)?([\d.]*)$/D', basename((string) $php), $matches) === 1 ? ['php-cgi' . $matches[1]] : ['php-cgi' . $version, 'php-cgi'];
-
-        foreach ($php === null ? [PHP_BINDIR] : [dirname($php), PHP_BINDIR] as $directory) {
-            foreach ($names as $name) {
-                if (@is_executable($directory . '/' . $name)) {
-                    return $this->phpExecutable = $directory . '/' . $name;
-                }
-            }
-        }
-
-        throw new ConnectException(sprintf(
-            'php-cgi was not found %sin %s. Install it (Debian and Ubuntu: php%s-cgi; the Docker images of PHP have it in the "cli" variant only), or give its path to PhpCgiServer.',
-            $php === null ? '' : 'next to ' . $php . ' nor ',
-            PHP_BINDIR,
-            $version
-        ));
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Server;
 
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
@@ -428,6 +429,139 @@ abstract class AbstractProcessServerContractTestCase extends AbstractServerContr
     }
 
     /**
+     * It starts nothing to know it: PHP needs a directory first.
+     */
+    public function testIsAvailable(): void
+    {
+        $output = $this->runCaller('echo json_encode($server->isAvailable());', phpOptions: ['-d', 'disable_functions=mkdir'])->getOutput();
+
+        $this->assertSame('true', $output);
+    }
+
+    /**
+     * @param string $executable In the temporary directory of the test, when it starts with a slash
+     */
+    #[TestWith(['/no-php', false])]
+    #[TestWith(['/file', false])]
+    #[TestWith(['/public', false])]
+    #[TestWith(['/program', true])]
+    #[TestWith(['no-php-has-this-name', false])]
+    #[TestWith(['../program', true])]
+    public function testIsAvailableWithTheGivenExecutable(string $executable, bool $isAvailable): void
+    {
+        touch($this->tempDir . '/file');
+        $this->createProgram('program');
+        $server = new ($this->createServer()::class)($executable[0] === '/' ? $this->tempDir . $executable : $executable);
+
+        $this->assertSame($isAvailable, $server->isAvailable());
+
+        if (! $isAvailable) {
+            $this->expectException(ConnectException::class);
+            $this->expectExceptionMessage($executable . '" can not be run');
+        }
+
+        $server->checkAvailability();
+    }
+
+    public function testIsAvailableWithTheNameOfAProgram(): void
+    {
+        $class = $this->createServer()::class;
+        $file = self::getExecutable($class);
+
+        $output = $this->runCallerWith($class, [basename($file)], 'echo json_encode($server->isAvailable());', [
+            'PATH' => dirname($file),
+        ])->getOutput();
+
+        $this->assertSame('true', $output);
+    }
+
+    /**
+     * It is the one that PHP is looked for with, whatever the one of the current process has.
+     */
+    public function testIsAvailableWithTheNameOfAProgramOfTheGivenPath(): void
+    {
+        $this->createProgram('n5s-program');
+        $class = $this->createServer()::class;
+
+        $this->assertTrue((new $class('n5s-program', [], [
+            'PATH' => $this->testDocumentRoot . PATH_SEPARATOR . $this->tempDir,
+        ]))->isAvailable());
+        $this->assertFalse((new $class('n5s-program', [], [
+            'PATH' => $this->testDocumentRoot,
+        ]))->isAvailable());
+
+        $output = $this->runCallerWith($class, ['n5s-program', [], [
+            'PATH' => $this->testDocumentRoot,
+        ]], 'echo json_encode($server->isAvailable());', [
+            'PATH' => $this->tempDir,
+        ])->getOutput();
+        $this->assertSame('false', $output);
+    }
+
+    /**
+     * An application can turn the warnings into exceptions.
+     */
+    public function testIsNotAvailableWhenTheTemporaryDirectoryIsHidden(): void
+    {
+        $output = $this->runCaller(<<<'PHP'
+            set_error_handler(static function (int $level, string $message): bool {
+                if ((error_reporting() & $level) !== 0) {
+                    throw new ErrorException($message);
+                }
+
+                return true;
+            });
+            echo json_encode($server->isAvailable());
+            PHP
+            , phpOptions: ['-d', 'error_reporting=-1', '-d', 'open_basedir=' . dirname(__DIR__, 2)])->getOutput();
+
+        $this->assertSame('false', $output);
+    }
+
+    /**
+     * As when open_basedir hides the one of the system.
+     */
+    #[TestWith(['missing'])]
+    #[TestWith(['file'])]
+    public function testIsNotAvailableWithoutATemporaryDirectory(string $name): void
+    {
+        touch($this->tempDir . '/file');
+        $directory = realpath($this->tempDir) . DIRECTORY_SEPARATOR . $name;
+
+        $output = $this->runCaller('try { $server->checkAvailability(); } catch (n5s\HttpCli\Exception\ConnectException $e) { echo $e->getMessage(); }', phpOptions: ['-d', 'sys_temp_dir="' . addcslashes($directory, '"\\$') . '"'])->getOutput();
+
+        $this->assertSame('The temporary directory "' . $directory . '" can not be written.', $output);
+    }
+
+    /**
+     * Many hosts disable the first one, and some of them all the others.
+     */
+    #[TestWith(['proc_open'])]
+    #[TestWith(['proc_get_status'])]
+    #[TestWith(['proc_close'])]
+    #[TestWith(['proc_terminate'])]
+    #[TestWith(['stream_socket_client'])]
+    public function testIsNotAvailableWithoutTheRightToStartAProcess(string $function): void
+    {
+        $this->createTestFile('index', '');
+
+        $output = $this->runCaller(<<<'PHP'
+            echo json_encode($server->isAvailable());
+            foreach ([$server->checkAvailability(...), static fn () => $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), [])] as $function) {
+                try {
+                    $function();
+                } catch (n5s\HttpCli\Exception\ConnectException $e) {
+                    echo "\n", $e->getMessage();
+                }
+            }
+            PHP
+            , phpOptions: ['-d', 'disable_functions=' . $function])->getOutput();
+
+        $message = 'Could not start PHP: the function ' . $function . '() is disabled.';
+        $this->assertSame("false\n" . $message . "\n" . $message, $output);
+    }
+
+    /**
      * Its destructors don't run after a fatal error.
      */
     #[TestWith(['ini_set("display_errors", "0"); ini_set("memory_limit", "20M"); str_repeat("a", 1 << 28);'])]
@@ -511,6 +645,22 @@ abstract class AbstractProcessServerContractTestCase extends AbstractServerContr
 
         $this->assertSame('stopped', $output);
         $this->assertNothingIsLeft();
+    }
+
+    /**
+     * A file that the system can run, in the temporary directory of the test.
+     */
+    private function createProgram(string $name): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            // The name is enough to run it there too
+            copy(PHP_BINARY, $this->tempDir . '/' . $name . '.exe');
+
+            return;
+        }
+
+        file_put_contents($this->tempDir . '/' . $name, "#!/bin/sh\n");
+        chmod($this->tempDir . '/' . $name, 0755);
     }
 
     /**

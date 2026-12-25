@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Server;
 
 use InvalidArgumentException;
-use LogicException;
 use n5s\HttpCli\Client;
 use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Exception\ConnectException;
@@ -32,10 +31,25 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
     #[RequiresOperatingSystemFamily('Windows')]
     public function testDoesNotWorkOnWindows(): void
     {
-        $this->expectException(LogicException::class);
+        $server = new PhpCgiServer(PHP_BINARY);
+        $this->createTestFile('index', '');
+
+        $this->assertFalse($server->isAvailable());
+        $this->expectException(ConnectException::class);
         $this->expectExceptionMessage('PhpCgiServer does not work on Windows.');
 
-        new PhpCgiServer();
+        $this->start($server, new Request('GET', '/'));
+    }
+
+    /**
+     * Unlike the built-in server, it doesn't work without one.
+     */
+    #[RequiresOperatingSystemFamily('Linux')]
+    public function testIsNotAvailableWithoutAShell(): void
+    {
+        $output = $this->runCaller('try { $server->checkAvailability(); } catch (n5s\HttpCli\Exception\ConnectException $e) { echo $e->getMessage(); }', phpOptions: ['-d', 'open_basedir=' . implode(PATH_SEPARATOR, [dirname(__DIR__, 2), realpath(sys_get_temp_dir()), self::getExecutable(PhpCgiServer::class)])])->getOutput();
+
+        $this->assertSame('PhpCgiServer needs /bin/sh, which is missing or hidden by the open_basedir setting.', $output);
     }
 
     /**
@@ -145,14 +159,14 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
             try {
                 $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
             } catch (n5s\HttpCli\Exception\ConnectException $e) {
-                echo $e->getMessage();
+                echo $e->getMessage(), json_encode($server->isAvailable());
             }
             PHP
             , [
                 'TMPDIR' => $directory,
             ])->getOutput();
 
-        $this->assertMatchesRegularExpression('~^The path of the socket of php-cgi is too long, \d+ bytes instead of 10[37]: "' . preg_quote((string) realpath($directory), '~') . '/n5s-http-cli-\w+/\w+/s"\. Choose a shorter temporary directory, with the TMPDIR variable for example\.$~D', $output);
+        $this->assertMatchesRegularExpression('~^The path of the socket of php-cgi is too long, \d+ bytes instead of 10[37]: "' . preg_quote((string) realpath($directory), '~') . '/n5s-http-cli-\w+/\w+/s"\. Choose a shorter temporary directory, with the TMPDIR variable for example\.false$~D', $output);
         $this->assertSame([], glob($directory . '/n5s*') ?: []);
     }
 
@@ -347,7 +361,7 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
         file_put_contents($file, "#!/bin/sh\necho \"\$0\" > \"\$TEST_FILE\"\nexec " . escapeshellarg(self::getExecutable(PhpCgiServer::class)) . ' "$@"');
         chmod($file, 0755);
 
-        $this->assertSame('ok', $this->runWithPhpBinary($php, [
+        $this->assertSame('available: ok', $this->runWithPhpBinary($php, [
             'TEST_FILE' => $this->tempDir . '/found',
         ]));
         $this->assertStringEndsWith('/' . $phpCgi . "\n", (string) file_get_contents($this->tempDir . '/found'));
@@ -358,7 +372,7 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
         self::getExecutable(PhpCgiServer::class);
 
         $this->assertSame(sprintf(
-            'php-cgi was not found next to %s/php8.9 nor in %s. Install it (Debian and Ubuntu: php%d.%d-cgi; the Docker images of PHP have it in the "cli" variant only), or give its path to PhpCgiServer.',
+            'not available: php-cgi was not found next to %s/php8.9 nor in %s. Install it (Debian and Ubuntu: php%d.%d-cgi; the Docker images of PHP have it in the "cli" variant only), or give its path to PhpCgiServer.',
             realpath($this->tempDir),
             PHP_BINDIR,
             PHP_MAJOR_VERSION,
@@ -389,8 +403,10 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
 
         return (new Process(['/bin/bash', '-c', 'exec -a "$0" "$@"', $path, PHP_BINARY, '-r', <<<'PHP'
             require $argv[1];
+            $server = new n5s\HttpCli\Server\PhpCgiServer();
+            echo $server->isAvailable() ? 'available: ' : 'not available: ';
             try {
-                echo (new n5s\HttpCli\Client($argv[2], server: new n5s\HttpCli\Server\PhpCgiServer()))->request('GET', '/')->getContent();
+                echo (new n5s\HttpCli\Client($argv[2], server: $server))->request('GET', '/')->getContent();
             } catch (n5s\HttpCli\Exception\ConnectException $e) {
                 echo $e->getMessage();
             }

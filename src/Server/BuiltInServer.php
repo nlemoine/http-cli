@@ -14,7 +14,8 @@ use Symfony\Component\Process\PhpExecutableFinder;
 /**
  * Runs each script with its own `php -S`, which listens on a port of 127.0.0.1 and ends after one request.
  *
- * Its constructor is public API, its methods are internal: a user chooses a server for a client, he doesn't write one.
+ * Its constructor and isAvailable() are public API, its other methods are internal: a user chooses a server for a client,
+ * he doesn't write one.
  *
  * No process is left when the current one ends, even when a signal kills it. The private directory then stays. Without a
  * shell, on Windows for example, PHP can stay too.
@@ -56,6 +57,7 @@ final class BuiltInServer extends AbstractProcessServer
      */
     public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
+        $this->checkSystem();
         $secret = bin2hex(random_bytes(16));
         $connection = new HttpConnection($request, $secret, $options);
         $directory = $this->getProcessDirectory();
@@ -71,7 +73,7 @@ final class BuiltInServer extends AbstractProcessServer
         ], $documentRoot, [
             // The server would start that many processes
             'PHP_CLI_SERVER_WORKERS' => false,
-        ] + $this->env, $directory, self::hasShell());
+        ] + $this->env, $directory, isWatched: ServerProcess::hasShell());
 
         return $this->addWithProcess($connection, $process, [
             self::CONTEXT_FILE => self::serialize([
@@ -137,17 +139,8 @@ final class BuiltInServer extends AbstractProcessServer
         return str_replace($connection->secret, '', $errorOutput);
     }
 
-    /**
-     * Whether a shell can watch PHP. The library works without one, as in the smallest containers.
-     */
-    private static function hasShell(): bool
+    protected function findPhpExecutable(): string
     {
-        // Silenced: open_basedir can forbid to look there
-        return DIRECTORY_SEPARATOR === '/' && @is_executable(ServerProcess::SHELL);
-    }
-
-    private function getPhpExecutable(): string
-    {
-        return $this->phpExecutable ??= (new PhpExecutableFinder())->find() ?: throw new ConnectException('Could not find the PHP binary.');
+        return (new PhpExecutableFinder())->find() ?: throw new ConnectException('Could not find the PHP binary.');
     }
 }

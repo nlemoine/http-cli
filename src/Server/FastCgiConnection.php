@@ -142,7 +142,7 @@ final class FastCgiConnection extends Connection
 
             // The system accepts the connection for a process that is about to end, and nobody could tell whether the script
             // has run. With an answer, PHP is there, and waits for the request on this connection.
-            if ($this->isServerKept && ! $this->isAnswered()) {
+            if ($this->isServerKept && $this->isPhp() !== true) {
                 $this->disconnect();
             }
         } catch (ConnectException $e) {
@@ -152,6 +152,33 @@ final class FastCgiConnection extends Connection
         } finally {
             restore_error_handler();
         }
+    }
+
+    /**
+     * Ask PHP for none of its settings: it does nothing else than the answer. Before the request is sent.
+     *
+     * @return bool|null False when another program listens there, null when nothing answers: all the processes of PHP are
+     *                   busy, or it is a program that waits for something else
+     */
+    public function isPhp(): ?bool
+    {
+        $socket = $this->getSocket();
+        // PHP skips the padding of the record. With the end of a line, a web server knows that this is not a request: some
+        // of them say nothing before it.
+        $question = self::createRecord(self::GET_VALUES, '', 0, "\r\n\r\n\r\n\r\n");
+
+        if ($socket === null || @fwrite($socket, $question) !== strlen($question)) {
+            return false;
+        }
+
+        $read = [$socket];
+        $write = $except = null;
+
+        if (@stream_select($read, $write, $except, self::ANSWER_TIMEOUT) !== 1) {
+            return null;
+        }
+
+        return @fread($socket, self::HEADER_SIZE) === self::createRecord(self::GET_VALUES_RESULT, '', 0);
     }
 
     /**
@@ -273,24 +300,6 @@ final class FastCgiConnection extends Connection
     }
 
     /**
-     * Ask PHP for none of its settings: it does nothing else than the answer.
-     */
-    private function isAnswered(): bool
-    {
-        $socket = $this->getSocket();
-
-        if ($socket === null || @fwrite($socket, self::createRecord(self::GET_VALUES, '', 0)) !== self::HEADER_SIZE) {
-            return false;
-        }
-
-        $read = [$socket];
-        $write = $except = null;
-
-        return @stream_select($read, $write, $except, self::ANSWER_TIMEOUT) === 1
-            && @fread($socket, self::HEADER_SIZE) === self::createRecord(self::GET_VALUES_RESULT, '', 0);
-    }
-
-    /**
      * @throws TransportException
      */
     private function end(string $content): void
@@ -349,9 +358,10 @@ final class FastCgiConnection extends Connection
 
     /**
      * @param int $id 0 for a record that is not about a request
+     * @param string $padding Bytes that nobody reads
      */
-    private static function createRecord(int $type, string $content, int $id = self::REQUEST_ID): string
+    private static function createRecord(int $type, string $content, int $id = self::REQUEST_ID, string $padding = ''): string
     {
-        return pack('CCnnCx', self::VERSION, $type, $id, strlen($content), 0) . $content;
+        return pack('CCnnCx', self::VERSION, $type, $id, strlen($content), strlen($padding)) . $content . $padding;
     }
 }
