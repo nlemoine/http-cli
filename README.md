@@ -203,7 +203,7 @@ The options are turned into an HTTP request, and PHP reads it as any other:
 - A header that you set wins over the one the library would send. With another `Content-Type`, PHP doesn't read a form as a form.
 - When the `Cookie` header and `cookies()` have the same name, the script gets the value of `cookies()`.
 
-A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`, and so does an option that can't be sent, such as text in `json()` that isn't in UTF-8. When there is no valid response, `request()` throws a `TransportException`. It is a `TimeoutException` when the time is over, and a `ConnectException` when PHP could not start or be reached: the script has not run then, so you can send the request again. The three of them are in `n5s\HttpCli\Exception`.
+A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`, and so does an option that can't be sent, such as text in `json()` that isn't in UTF-8. When there is no valid response, `request()` throws a `TransportException`. It is a `TimeoutException` when the time is over, and a `ConnectException` when PHP could not start or be reached: the script has not run then, so you can send the request again. The three of them are in `n5s\HttpCli\Exception`, and their `getErrorOutput()` has what the script had written to the error output.
 
 ### Sessions
 
@@ -331,7 +331,7 @@ What differs from the built-in server, and from the [differences](#behavioral-di
 - **Reason phrase**: `header('HTTP/1.1 200 Fine')` doesn't change the one of a `200`, `header('Status: 200 Fine')` does.
 - **Large bodies**: With PHP 8.6 too, the script runs when the body is above `post_max_size`, with an empty `$_POST`.
 - **Sessions**: With `Client::request()`, the library sets `auto_prepend_file` to give its session to the script. It replaces the one of your `php.ini`, and its file is the first one of `get_included_files()`. If a `.user.ini` or your `phpOptions` set it to something else, the request throws a `TransportException`. The [adapters](#framework-adapters) don't use it.
-- **Error output**: What `error_log()` writes comes with the response. When a timeout or a crash stops the script before its output has left, it is lost, but not what the script writes to `php://stderr`.
+- **Error output**: What `error_log()` writes comes with the response. When a timeout or a crash stops the script before its output has left, it is lost, but not what the script writes to `php://stderr`: the `getErrorOutput()` of the exception has it.
 - **Temporary directory**: The path of a socket is short, about 100 bytes. When the real path of the temporary directory has more than about 60 bytes, the request throws a `ConnectException`.
 - **Streaming**: PHP keeps up to 8 KB of output until `flush()` or the end of the script, even with `output_buffering=0`. With PHP 8.3, a `flush()` before any output doesn't send the headers.
 

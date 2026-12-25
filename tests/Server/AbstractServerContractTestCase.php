@@ -75,6 +75,24 @@ abstract class AbstractServerContractTestCase extends AbstractServerTestCase
         $this->assertSame('get  no length', $this->send($server, new Request('get', '/'))->getContent());
     }
 
+    public function testTheRequestFailsWhenItReachesItsTimeout(): void
+    {
+        $this->createTestFile('index', '<?php sleep(3);');
+
+        $connection = $this->send($this->createServer(), new Request('GET', '/'), new TransferOptions(timeout: 0.5));
+
+        $this->assertTimeout($connection, isIdle: false);
+    }
+
+    public function testTheRequestFailsWhenNothingComesForTooLong(): void
+    {
+        $this->createTestFile('index', '<?php sleep(3);');
+
+        $connection = $this->send($this->createServer(), new Request('GET', '/'), new TransferOptions(idleTimeout: 0.5));
+
+        $this->assertTimeout($connection, isIdle: true);
+    }
+
     public function testRequestsRunAtTheSameTime(): void
     {
         // Each script waits for the two others

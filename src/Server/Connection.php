@@ -308,6 +308,10 @@ abstract class Connection
         $this->session = $session;
         $this->exception = $exception;
         $this->isClosed = true;
+
+        if ($exception instanceof TransportException) {
+            $exception->setErrorOutput($errorOutput);
+        }
     }
 
     /**

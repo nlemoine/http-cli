@@ -97,7 +97,7 @@ PHP fills them from the request. Instead of a `GlobalsHandler`:
 
 - `display_errors` is off, because PHP gives a `500` for a fatal error only in this case. The message is in `getErrorOutput()`, because `log_errors` is on. It was sometimes in the content. If your `phpOptions` or your script turn `display_errors` on, the status is a `200`, it was a `500`.
 - The library has no exception handler any more: an uncaught exception gives an empty `500`, unless your application has a handler. The status that the script has set before is kept.
-- When PHP can't start, takes too long or gives no valid response, the client throws a `n5s\HttpCli\Exception\TransportException`. For a timeout, it is a `TimeoutException`, a child of it. They replace `\Exception`, `RuntimeException` and `ProcessSignaledException`, and extend `RuntimeException`.
+- When PHP can't start, takes too long or gives no valid response, the client throws a `n5s\HttpCli\Exception\TransportException`. For a timeout, it is a `TimeoutException`, a child of it. They replace `\Exception`, `RuntimeException` and `ProcessSignaledException`, and extend `RuntimeException`. Their `getErrorOutput()` has what the script had written to the error output.
 - An invalid URL or method throws an `InvalidArgumentException`. The URL starts with `http://`, `https://` or `/`.
 - A value that `json()` can't encode throws an `InvalidArgumentException`. It was a `JsonException`, which is now the previous one.
 
