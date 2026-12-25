@@ -78,7 +78,7 @@ final class PhpCgiServer extends AbstractServer
     public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
         $connection = new FastCgiConnection($request, ServerParams::toCgi($request, $script, $documentRoot, $serverParams), $options);
-        $directory = $this->getRequestDirectory();
+        $directory = $this->getProcessDirectory();
         $process = new ServerProcess([
             $this->getPhpExecutable(),
             ...$this->getPhpOptions($directory, $options->session === null ? [] : [
