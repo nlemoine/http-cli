@@ -64,7 +64,7 @@ final readonly class RequestOptions
     {
         // Timeout validation
         if ($this->timeout !== null && (! is_finite($this->timeout) || $this->timeout < 0)) {
-            throw new InvalidArgumentException('Timeout must be positive, or 0 for no limit');
+            throw new InvalidArgumentException('The timeout must be a positive number of seconds, or 0 for no limit.');
         }
 
         // Body options are mutually exclusive
@@ -86,6 +86,13 @@ final readonly class RequestOptions
             throw new InvalidArgumentException('Only one body option (body, json, formParams, multipart) can be specified');
         }
 
-        // Note: basicAuth type is enforced by PHPDoc as array{0: string, 1: string}|null
+        if ($this->basicAuth !== null && $this->bearerToken !== null) {
+            throw new InvalidArgumentException('Only one of basicAuth and bearerToken can be specified');
+        }
+
+        // The types of an array are not checked when it is given
+        if ($this->basicAuth !== null && (array_keys($this->basicAuth) !== [0, 1] || ! is_string($this->basicAuth[0]) || ! is_string($this->basicAuth[1]))) {
+            throw new InvalidArgumentException('basicAuth must be a list of two strings, the username and the password');
+        }
     }
 }

@@ -131,6 +131,19 @@ final class MultipartEncoderTest extends TestCase
         ];
     }
 
+    public function testThePartsCanHaveKeys(): void
+    {
+        // @phpstan-ignore argument.type (the type is not checked at runtime)
+        [$body] = MultipartEncoder::encode([
+            'file' => [
+                'name' => 'a',
+                'contents' => '1',
+            ],
+        ]);
+
+        $this->assertStringContainsString("name=\"a\"\r\n\r\n1\r\n", (string) stream_get_contents($body));
+    }
+
     public function testEachBodyHasItsOwnBoundary(): void
     {
         $this->assertNotSame(MultipartEncoder::encode([])[1], MultipartEncoder::encode([])[1]);
@@ -185,6 +198,54 @@ final class MultipartEncoderTest extends TestCase
     {
         yield 'a backslash at the end escapes the quote' => ['a\\'];
         yield 'a NUL character ends the name' => ["a\0b"];
+    }
+
+    #[DataProvider('invalidPartsProvider')]
+    public function testRefusesAPartThatCanNotBeSent(mixed $part, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        // @phpstan-ignore argument.type (the type is not checked at runtime)
+        MultipartEncoder::encode([[
+            'name' => 'a',
+            'contents' => '1',
+        ], $part]);
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string}>
+     */
+    public static function invalidPartsProvider(): iterable
+    {
+        yield 'a value, as in formParams' => ['1', 'The part 1 must be an array, string given.'];
+        yield 'no name' => [[
+            'contents' => '1',
+        ], 'The "name" of the part 1 must be a string, null given.'];
+        yield 'no contents' => [[
+            'name' => 'a',
+        ], 'The "contents" of the part 1 must be a string, null given.'];
+        yield 'a stream, as Guzzle accepts' => [[
+            'name' => 'a',
+            'contents' => fopen('php://memory', 'r'),
+        ], 'The "contents" of the part 1 must be a string, resource (stream) given.'];
+        yield 'a filename of another type' => [[
+            'name' => 'a',
+            'contents' => '1',
+            'filename' => 1,
+        ], 'The "filename" of the part 1 must be a string, int given.'];
+        yield 'headers in a string' => [[
+            'name' => 'a',
+            'contents' => '1',
+            'headers' => 'X-A: 1',
+        ], 'The "headers" of the part 1 must be an array, string given.'];
+        yield 'a header of another type' => [[
+            'name' => 'a',
+            'contents' => '1',
+            'headers' => [
+                'X-A' => 1,
+            ],
+        ], 'The header "X-A" of the part 1 must be a string, int given.'];
     }
 
     /**

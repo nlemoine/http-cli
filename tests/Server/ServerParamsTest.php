@@ -97,7 +97,7 @@ final class ServerParamsTest extends TestCase
         ]];
     }
 
-    public function testTheParamsOfTheRequestWinOverTheOnesOfTheClientWhichWinOverTheComputedOnes(): void
+    public function testTheParamsOfTheClientWinOverTheComputedOnes(): void
     {
         $params = ServerParams::fromRequest(
             new Request('GET', '/'),
@@ -105,16 +105,10 @@ final class ServerParamsTest extends TestCase
             '/srv',
             [
                 'SERVER_NAME' => null,
-                'SERVER_PORT' => '81',
-                'REMOTE_ADDR' => '192.0.2.1',
-                'APP_ENV' => null,
-                '123' => 'client',
-            ],
-            [
                 'SERVER_PORT' => '82',
                 'REMOTE_ADDR' => null,
                 'APP_ENV' => 'test',
-                '123' => 'request',
+                '123' => 'client',
             ],
         );
 
@@ -122,7 +116,7 @@ final class ServerParamsTest extends TestCase
         $this->assertSame('82', $params['SERVER_PORT']);
         $this->assertNull($params['REMOTE_ADDR']);
         $this->assertSame('test', $params['APP_ENV']);
-        $this->assertSame('request', $params['123']);
+        $this->assertSame('client', $params['123']);
         $this->assertSame('/index.php', $params['SCRIPT_NAME']);
         $this->assertCount(16, $params);
     }
@@ -239,17 +233,6 @@ final class ServerParamsTest extends TestCase
 
         ServerParams::toCgi(new Request('GET', '/'), new Script('/srv/public/index.php', '/index.php'), '/srv/public', [
             $name => $value,
-        ]);
-    }
-
-    public function testToCgiRefusesAValueThatIsNotAString(): void
-    {
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('The server parameter "A" must be a string or null, int given.');
-
-        // @phpstan-ignore argument.type (the type is not checked at runtime)
-        ServerParams::toCgi(new Request('GET', '/'), new Script('/srv/public/index.php', '/index.php'), '/srv/public', [
-            'A' => 1,
         ]);
     }
 

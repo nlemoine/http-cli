@@ -54,7 +54,6 @@ class RequestOptionsTest extends TestCase
             json: null,
             formParams: [],
             multipart: [],
-            basicAuth: ['user', 'pass'],
             bearerToken: 'token123',
             userAgent: 'TestAgent/1.0',
             cookies: [
@@ -73,7 +72,7 @@ class RequestOptionsTest extends TestCase
             'page' => 1,
         ], $options->query);
         $this->assertEquals('raw body', $options->body);
-        $this->assertEquals(['user', 'pass'], $options->basicAuth);
+        $this->assertNull($options->basicAuth);
         $this->assertEquals('token123', $options->bearerToken);
         $this->assertEquals('TestAgent/1.0', $options->userAgent);
         $this->assertEquals([
@@ -96,7 +95,7 @@ class RequestOptionsTest extends TestCase
     public function testRefusesAnInvalidTimeout(float $timeout): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Timeout must be positive');
+        $this->expectExceptionMessage('The timeout must be a positive number of seconds');
 
         new RequestOptions(timeout: $timeout);
     }
@@ -198,9 +197,35 @@ class RequestOptionsTest extends TestCase
     }
 
     // Type Enforcement (via PHPDoc)
-    // Note: basicAuth type is enforced by PHPDoc as array{0: string, 1: string}|null
     // Headers are typed as array<string, string>, so keys are always strings
     // Runtime validation was removed as it's now handled by static analysis
+
+    public function testValidationRejectsTwoWaysToAuthenticate(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Only one of basicAuth and bearerToken can be specified');
+
+        new RequestOptions(basicAuth: ['user', 'pass'], bearerToken: 'token');
+    }
+
+    /**
+     * @param array<mixed> $basicAuth
+     */
+    #[TestWith([['user']])]
+    #[TestWith([['user', 5]])]
+    #[TestWith([['user', 'pass', 'digest']])]
+    #[TestWith([[
+        'username' => 'user',
+        'password' => 'pass',
+    ]])]
+    public function testValidationRejectsABasicAuthThatIsNotTwoStrings(array $basicAuth): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('basicAuth must be a list of two strings, the username and the password');
+
+        // @phpstan-ignore argument.type (the type is not checked at runtime)
+        new RequestOptions(basicAuth: $basicAuth);
+    }
 
     public function testValidationAcceptsValidBasicAuth(): void
     {

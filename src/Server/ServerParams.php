@@ -40,17 +40,11 @@ final class ServerParams
      * The server name and port come from the URL, even when the request has another Host header.
      *
      * @param string $documentRoot Without a separator at the end, unless it is the root of a filesystem
-     * @param array<string, string|null> $clientParams
-     * @param array<string, string|null> $requestParams Win over the ones of the client, which win over the computed ones
+     * @param array<string, string|null> $clientParams Win over the computed ones
      * @return array<string, string|null> Entries of $_SERVER, null for one that must not exist
      */
-    public static function fromRequest(
-        Request $request,
-        Script $script,
-        string $documentRoot,
-        array $clientParams = [],
-        array $requestParams = [],
-    ): array {
+    public static function fromRequest(Request $request, Script $script, string $documentRoot, array $clientParams = []): array
+    {
         $url = Url::parse($request->url);
         $hasPathInfo = $script->pathInfo !== '';
         $directory = rtrim($documentRoot, '/\\');
@@ -71,7 +65,7 @@ final class ServerParams
             // The built-in server adds them to CONTENT_TYPE and CONTENT_LENGTH, no other one does
             'HTTP_CONTENT_TYPE' => null,
             'HTTP_CONTENT_LENGTH' => null,
-        ], $clientParams, $requestParams);
+        ], $clientParams);
     }
 
     /**
@@ -126,13 +120,6 @@ final class ServerParams
         }
 
         $params = array_diff_key(array_replace($params, $serverParams), array_flip(self::DROPPED_BY_CGI));
-
-        foreach ($params as $name => $value) {
-            // The type of the array is not checked when it is given
-            if ($value !== null && ! is_string($value)) {
-                throw new InvalidArgumentException(sprintf('The server parameter "%s" must be a string or null, %s given.', $name, get_debug_type($value)));
-            }
-        }
 
         return array_filter($params, static fn (?string $value): bool => $value !== null);
     }

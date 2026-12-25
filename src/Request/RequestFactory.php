@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Request;
 
 use BackedEnum;
 use InvalidArgumentException;
+use JsonException;
 use Stringable;
 
 /**
@@ -60,6 +61,7 @@ final class RequestFactory
 
     /**
      * @return array{string|resource, string|null} [body, content type]
+     * @throws InvalidArgumentException
      */
     private static function encodeBody(RequestOptions $options): array
     {
@@ -68,7 +70,11 @@ final class RequestFactory
         }
 
         if ($options->json !== null) {
-            return [json_encode($options->json, JSON_THROW_ON_ERROR), 'application/json'];
+            try {
+                return [json_encode($options->json, JSON_THROW_ON_ERROR), 'application/json'];
+            } catch (JsonException $e) {
+                throw new InvalidArgumentException('The value of "json" can not be encoded: ' . $e->getMessage(), 0, $e);
+            }
         }
 
         if ($options->multipart !== []) {

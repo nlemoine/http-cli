@@ -255,11 +255,15 @@ final class RequestFactoryTest extends TestCase
         yield 'object without anything to encode' => [new stdClass(), ''];
     }
 
-    public function testInvalidJsonThrows(): void
+    public function testAValueThatJsonCanNotEncodeIsRefused(): void
     {
-        $this->expectException(JsonException::class);
-
-        RequestFactory::fromOptions('POST', '/', new RequestOptions(json: "\xff"));
+        try {
+            RequestFactory::fromOptions('POST', '/', new RequestOptions(json: "\xff"));
+            $this->fail('The value was accepted.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('The value of "json" can not be encoded: Malformed UTF-8 characters, possibly incorrectly encoded', $e->getMessage());
+            $this->assertInstanceOf(JsonException::class, $e->getPrevious());
+        }
     }
 
     public function testMultipartIsSentAsAStream(): void
@@ -316,7 +320,6 @@ final class RequestFactoryTest extends TestCase
     {
         yield 'basic' => ['/', new RequestOptions(basicAuth: ['user', 'pa:ss:']), 'Basic ' . base64_encode('user:pa:ss:')];
         yield 'bearer' => ['/', new RequestOptions(bearerToken: 'abc.def'), 'Bearer abc.def'];
-        yield 'basic and bearer' => ['/', new RequestOptions(basicAuth: ['u', 'p'], bearerToken: 'abc'), 'Basic ' . base64_encode('u:p')];
         yield 'user and password in the URL' => ['http://us%40er:p%C3%A9:s@h/', new RequestOptions(), 'Basic ' . base64_encode('us@er:pé:s')];
         yield 'user only in the URL' => ['http://user@h/', new RequestOptions(), 'Basic ' . base64_encode('user:')];
         yield 'an option wins over the URL' => ['http://user@h/', new RequestOptions(bearerToken: 'abc'), 'Bearer abc'];

@@ -1544,17 +1544,30 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertSame('[true,false]', (new Client($this->testDocumentRoot))->request('GET', '/')->getContent());
     }
 
+    /**
+     * PHP gives numbers there, and a script with strict types needs them.
+     */
+    public function testTheTimeOfTheRequestCanBeChosen(): void
+    {
+        $this->createTestFile('index', '<?php echo json_encode([$_SERVER["REQUEST_TIME"], $_SERVER["REQUEST_TIME_FLOAT"]]);');
+
+        $client = new Client($this->testDocumentRoot, serverParams: [
+            'REQUEST_TIME' => '1700000000',
+            'REQUEST_TIME_FLOAT' => '1700000000.5',
+        ]);
+
+        $this->assertSame('[1700000000,1700000000.5]', $client->request('GET', '/')->getContent());
+    }
+
     public function testRefusesServerParamsThatCanNotBeSent(): void
     {
-        $this->createTestFile('index', '');
-
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage("Serialization of 'Closure' is not allowed");
+        $this->expectExceptionMessage('The server parameter "A" must be a string or null, int given.');
 
         // @phpstan-ignore argument.type (the type is not checked at runtime)
-        (new Client($this->testDocumentRoot, serverParams: [
-            'A' => static fn (): int => 1,
-        ]))->request('GET', '/');
+        new Client($this->testDocumentRoot, serverParams: [
+            'A' => 1,
+        ]);
     }
 
     // Basic Authentication Tests

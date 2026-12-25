@@ -405,7 +405,7 @@ abstract class AbstractProcessServer extends AbstractServer
      * @param array<mixed> $data
      * @throws InvalidArgumentException When it holds a closure for example
      */
-    protected static function serialize(array $data): string
+    private static function serialize(array $data): string
     {
         try {
             return serialize($data);
