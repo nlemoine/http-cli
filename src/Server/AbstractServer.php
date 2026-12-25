@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Server;
 
 use BadMethodCallException;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use Throwable;
 
@@ -57,6 +58,17 @@ abstract class AbstractServer implements ServerInterface
     public function __unserialize(array $data): void
     {
         throw new BadMethodCallException('Cannot unserialize ' . static::class);
+    }
+
+    public function isAvailable(): bool
+    {
+        try {
+            $this->checkAvailability();
+        } catch (ConnectException) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

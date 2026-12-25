@@ -386,6 +386,10 @@ abstract class Connection
      */
     protected function connect(string $address): void
     {
+        if (! function_exists('stream_socket_client')) {
+            throw new ConnectException('Could not connect to PHP: the function stream_socket_client() is disabled.');
+        }
+
         $timeout = min(self::CONNECT_TIMEOUT, $this->options->timeout ?: INF, $this->options->idleTimeout ?? INF);
         // The default context could have options for the requests that the application sends elsewhere
         $socket = @stream_socket_client($address, $errorCode, $errorMessage, $timeout, STREAM_CLIENT_CONNECT, stream_context_create());

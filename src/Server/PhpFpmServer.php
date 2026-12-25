@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Server;
 
 use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\Script;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use Throwable;
@@ -13,7 +14,8 @@ use Throwable;
 /**
  * Sends the requests to a pool of PHP-FPM that already runs, over FastCGI. It never starts, stops or configures it.
  *
- * Its constructor is public API, its methods are internal: a user chooses a server for a client, he doesn't write one.
+ * Its constructor and isAvailable() are public API, its other methods are internal: a user chooses a server for a client,
+ * he doesn't write one.
  *
  * Each request has its own connection. When it is given up, the connection is closed, and the pool decides when the script
  * ends.
@@ -22,6 +24,11 @@ use Throwable;
  */
 final class PhpFpmServer extends AbstractServer
 {
+    /**
+     * Seconds left to the system to open a connection, to know whether PHP-FPM is there
+     */
+    private const float CONNECT_TIMEOUT = 1.0;
+
     /**
      * As for stream_socket_client()
      */
@@ -44,6 +51,23 @@ final class PhpFpmServer extends AbstractServer
             $this->address = 'tcp://' . ($matches[1] === '' ? '127.0.0.1' : $matches[1]) . ':' . $matches[2];
         } else {
             throw new InvalidArgumentException(sprintf('"%s" is not the address of a PHP-FPM pool. Give the value of its "listen" directive: the absolute path of a socket, a host and a port, or a port.', $address));
+        }
+    }
+
+    /**
+     * @internal
+     */
+    public function checkAvailability(): void
+    {
+        $connection = new FastCgiConnection(new Request('GET', '/'), [], new TransferOptions(timeout: self::CONNECT_TIMEOUT));
+        $connection->open($this->address, mustListen: true);
+        // To connect is not enough: another program can listen there
+        $isPhp = $connection->isPhp();
+        $connection->close();
+
+        // Without an answer, all the workers are busy. PHP-FPM is there all the same, and a request waits for one of them.
+        if ($isPhp === false) {
+            throw new ConnectException(sprintf('Another program than PHP-FPM listens there (%s).', $this->address));
         }
     }
 

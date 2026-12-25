@@ -9,6 +9,7 @@ use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\TransferOptions;
 use stdClass;
+use Symfony\Component\Process\ExecutableFinder;
 use Throwable;
 use WeakMap;
 use WeakReference;
@@ -43,6 +44,11 @@ abstract class AbstractProcessServer extends AbstractServer
     private const float CLOSE_TIMEOUT = 1.0;
 
     /**
+     * What it takes to start PHP, to stop it and to connect to it. Some hosts disable them, in this order.
+     */
+    private const array FUNCTIONS = ['proc_open', 'proc_get_status', 'proc_close', 'proc_terminate', 'stream_socket_client'];
+
+    /**
      * @var WeakMap<TConnection, array{process: ServerProcess, files: array<string, string>, session: array<mixed>|null, maxHostConnections: int}>
      *      What each request needs. The files are the ones of PHP, by name.
      */
@@ -61,11 +67,16 @@ abstract class AbstractProcessServer extends AbstractServer
     private int|false $processId = false;
 
     /**
+     * The one that is used when none is given
+     */
+    private ?string $foundExecutable = null;
+
+    /**
      * @param list<string> $phpOptions
      * @param array<string, string|false> $env
      */
     protected function __construct(
-        protected ?string $phpExecutable,
+        private readonly ?string $phpExecutable,
         private readonly array $phpOptions,
         protected readonly array $env,
     ) {
@@ -91,10 +102,49 @@ abstract class AbstractProcessServer extends AbstractServer
     /**
      * @internal
      */
+    public function checkAvailability(): void
+    {
+        $this->checkSystem();
+        $temporaryDirectory = self::getTemporaryPath();
+
+        // Silenced: open_basedir can forbid to look there
+        if (! @is_dir($temporaryDirectory) || ! @is_writable($temporaryDirectory)) {
+            throw new ConnectException(sprintf('The temporary directory "%s" can not be written.', $temporaryDirectory));
+        }
+
+        if ($this->phpExecutable === null) {
+            // It throws when there is none
+            $this->getPhpExecutable();
+
+            return;
+        }
+
+        $isFound = match (true) {
+            basename($this->phpExecutable) === $this->phpExecutable => $this->isInPath($this->phpExecutable),
+            preg_match('#^(?:[/\\\\]|[A-Za-z]:)#', $this->phpExecutable) === 1 => self::isProgram($this->phpExecutable),
+            // It starts from the document root, which comes with the request
+            default => true,
+        };
+
+        if (! $isFound) {
+            throw new ConnectException(sprintf('"%s" can not be run: it is missing, it is not a program, or the open_basedir setting hides it.', $this->phpExecutable));
+        }
+    }
+
+    /**
+     * @internal
+     */
     public function supportsSession(): bool
     {
         return true;
     }
+
+    /**
+     * The binary of PHP to start when the user gives none.
+     *
+     * @throws ConnectException
+     */
+    abstract protected function findPhpExecutable(): string;
 
     /**
      * Open the connection if PHP listens. It is called until it does, or until the process ends.
@@ -265,12 +315,51 @@ abstract class AbstractProcessServer extends AbstractServer
     }
 
     /**
+     * Before a process is created.
+     *
+     * @throws ConnectException When no binary of PHP could work there
+     */
+    protected function checkSystem(): void
+    {
+        foreach (self::FUNCTIONS as $function) {
+            if (! function_exists($function)) {
+                throw new ConnectException(sprintf('Could not start PHP: the function %s() is disabled.', $function));
+            }
+        }
+    }
+
+    /**
+     * @throws ConnectException
+     */
+    protected function getPhpExecutable(): string
+    {
+        return $this->phpExecutable ?? $this->foundExecutable ??= $this->findPhpExecutable();
+    }
+
+    /**
      * @return TemporaryDirectory The one of a new process, that is created when it starts
      */
     protected function getProcessDirectory(): TemporaryDirectory
     {
+        return self::chooseProcessDirectory($this->getDirectory());
+    }
+
+    /**
+     * @return TemporaryDirectory One for this object, with a name that nobody has. It is not created.
+     */
+    protected static function chooseDirectory(): TemporaryDirectory
+    {
+        return new TemporaryDirectory(self::getTemporaryPath() . DIRECTORY_SEPARATOR . 'n5s-http-cli-' . bin2hex(random_bytes(8)));
+    }
+
+    /**
+     * @param TemporaryDirectory $directory The one of this object
+     * @return TemporaryDirectory One for a process, in the other one. It is not created.
+     */
+    protected static function chooseProcessDirectory(TemporaryDirectory $directory): TemporaryDirectory
+    {
         // A short name: the path of a Unix socket is limited
-        return new TemporaryDirectory($this->getDirectory()->getPath(bin2hex(random_bytes(4))));
+        return new TemporaryDirectory($directory->getPath(bin2hex(random_bytes(4))));
     }
 
     /**
@@ -389,6 +478,48 @@ abstract class AbstractProcessServer extends AbstractServer
         return is_array($data) ? $data : [];
     }
 
+    /**
+     * @return string The temporary directory of the system
+     */
+    private static function getTemporaryPath(): string
+    {
+        // Silenced: open_basedir can forbid to look there
+        return @realpath(sys_get_temp_dir()) ?: sys_get_temp_dir();
+    }
+
+    private function isInPath(string $name): bool
+    {
+        $path = $this->env['PATH'] ?? false;
+
+        if ($path === false) {
+            return (new ExecutableFinder())->find($name) !== null;
+        }
+
+        // The system doesn't look in the one of the current process then
+        foreach (explode(PATH_SEPARATOR, $path) as $directory) {
+            if (self::isProgram($directory . DIRECTORY_SEPARATOR . $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param string $path Windows runs it without its extension too
+     */
+    private static function isProgram(string $path): bool
+    {
+        foreach (DIRECTORY_SEPARATOR === '\\' ? [$path, $path . '.exe'] : [$path] as $file) {
+            // Silenced: open_basedir can forbid to look there
+            if (@is_file($file) && @is_executable($file)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function getDirectory(): TemporaryDirectory
     {
         // The system can clean its temporary files. After pcntl_fork(), the other process can end first.
@@ -396,7 +527,7 @@ abstract class AbstractProcessServer extends AbstractServer
             return $this->directory;
         }
 
-        $directory = new TemporaryDirectory((realpath(sys_get_temp_dir()) ?: sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'n5s-http-cli-' . bin2hex(random_bytes(8)));
+        $directory = self::chooseDirectory();
         $directory->create();
         $this->directory = $directory;
         $this->processId = ServerProcess::getCallerId();

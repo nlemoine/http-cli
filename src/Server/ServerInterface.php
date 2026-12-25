@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Server;
 
 use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\Script;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
@@ -17,6 +18,17 @@ use n5s\HttpCli\Request\TransferOptions;
  */
 interface ServerInterface
 {
+    /**
+     * Whether this machine has what the server needs now. It is quick and runs no script, so it can't tell that a request
+     * will work: a pool of PHP-FPM may not have the files of the document root. One that is busy is available.
+     */
+    public function isAvailable(): bool;
+
+    /**
+     * @throws ConnectException With the reason, when isAvailable() is false
+     */
+    public function checkAvailability(): void;
+
     /**
      * Whether it can give a session to the script, the one of TransferOptions. There must be none otherwise.
      */

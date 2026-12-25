@@ -332,6 +332,16 @@ final class PendingResponseTest extends TestCase
             ) {
             }
 
+            public function isAvailable(): bool
+            {
+                throw new LogicException('Not used');
+            }
+
+            public function checkAvailability(): void
+            {
+                throw new LogicException('Not used');
+            }
+
             public function supportsSession(): bool
             {
                 throw new LogicException('Not used');

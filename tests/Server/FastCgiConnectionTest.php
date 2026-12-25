@@ -385,7 +385,7 @@ final class FastCgiConnectionTest extends TestCase
             echo stream_socket_get_name($server, false), "\n";
             foreach (array_slice($argv, 1) as $answer) {
                 $connection = stream_socket_accept($server, 10);
-                echo bin2hex(fread($connection, 8)), ' ';
+                echo bin2hex(fread($connection, 16)), ' ';
                 fwrite($connection, hex2bin($answer));
                 if (strlen($answer) === 16) {
                     echo bin2hex(fread($connection, 16));
@@ -428,9 +428,24 @@ final class FastCgiConnectionTest extends TestCase
         $connection->open($address);
         $this->assertNull($connection->getSocket());
         $server->wait();
-        // The question is not about a request, and the connection can stay open after the one that follows
-        $question = '0109000000000000 ';
+        // The question is not about a request, and has the end of a line in its padding, for a program that waits for one.
+        // The connection can stay open after the request that follows.
+        $question = '01090000000008000d0a0d0a0d0a0d0a ';
         $this->assertSame([$question . '01010001000800000001010000000000', $question, $question, $question], array_slice(explode("\n", trim($server->getOutput(), "\n")), 1));
+    }
+
+    /**
+     * Something has suspended the process: another one gets the request.
+     */
+    public function testLeavesAKeptServerThatSaysNothing(): void
+    {
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $this->assertIsResource($server);
+        $connection = new FastCgiConnection(new Request('GET', '/'), [], new TransferOptions(), true);
+
+        $connection->open('tcp://' . stream_socket_get_name($server, false));
+
+        $this->assertNull($connection->getSocket());
     }
 
     public function testAServerThatIsNotKeptIsNeverReady(): void

@@ -31,7 +31,7 @@ final class ServerProcess
     /**
      * The one that proc_open() and exec() run too
      */
-    public const string SHELL = '/bin/sh';
+    private const string SHELL = '/bin/sh';
 
     /**
      * Seconds left to the process to end after SIGTERM, before SIGKILL
@@ -202,6 +202,15 @@ final class ServerProcess
         $this->input?->close();
         $this->process->stop(self::STOP_TIMEOUT);
         $this->directory->remove();
+    }
+
+    /**
+     * Whether a shell can watch PHP. The smallest containers have none.
+     */
+    public static function hasShell(): bool
+    {
+        // Silenced: open_basedir can forbid to look there
+        return DIRECTORY_SEPARATOR === '/' && @is_executable(self::SHELL);
     }
 
     /**

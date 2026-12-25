@@ -153,6 +153,101 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
         $this->assertIsResource($server);
     }
 
+    public function testIsAvailableWhenThePoolAnswers(): void
+    {
+        $this->createTestFile('index', '<?php echo "ok";');
+        $pool = $this->createPool();
+        $server = new PhpFpmServer($pool->address);
+
+        // The only worker is free again each time
+        for ($i = 0; $i < 3; $i++) {
+            $this->assertTrue($server->isAvailable());
+        }
+
+        $this->assertSame('ok', $this->send($server, new Request('GET', '/'))->getContent());
+        $this->assertTrue($server->isAvailable());
+    }
+
+    public function testIsNotAvailableWhenNothingListens(): void
+    {
+        $server = new PhpFpmServer('127.0.0.1:1');
+
+        $this->assertFalse($server->isAvailable());
+        $this->expectException(ConnectException::class);
+        // The reason between them is the one of the system
+        $this->expectExceptionMessageMatches('~^Could not connect to PHP: .+ \(tcp://127\.0\.0\.1:1\)$~D');
+        $server->checkAvailability();
+    }
+
+    /**
+     * Some hosts disable it.
+     */
+    public function testIsNotAvailableWithoutTheRightToConnect(): void
+    {
+        $this->createTestFile('index', '');
+
+        $output = $this->runCallerWith(PhpFpmServer::class, ['127.0.0.1:1'], <<<'PHP'
+            echo json_encode($server->isAvailable());
+            try {
+                $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
+            } catch (n5s\HttpCli\Exception\ConnectException $e) {
+                echo "\n", $e->getMessage();
+            }
+            PHP
+            , phpOptions: ['-d', 'disable_functions=stream_socket_client'])->getOutput();
+
+        $this->assertSame("false\nCould not connect to PHP: the function stream_socket_client() is disabled.", $output);
+    }
+
+    /**
+     * It is there, and a request waits for a worker. Another server would run the script as another user.
+     */
+    public function testIsAvailableWhenAllTheWorkersAreBusy(): void
+    {
+        $this->createTestFile('index', self::WAIT . 'echo "ok";');
+        $pool = $this->createPool();
+        $server = new PhpFpmServer($pool->address);
+        $connection = $this->start($server, new Request('GET', '/'));
+        $this->waitUntilStarted($server);
+
+        $this->assertTrue($server->isAvailable());
+
+        touch($this->tempDir . '/go');
+        $this->wait($server, $connection);
+        $this->assertSame('ok', $connection->getContent());
+        $this->assertTrue($server->isAvailable());
+    }
+
+    /**
+     * Many programs listen on the port 9000. Most web servers answer only once they get the end of a line.
+     *
+     * @param string $answer Empty for a program that closes the connection
+     */
+    #[TestWith(['HTTP/1.1 400 Bad Request'])]
+    #[TestWith([''])]
+    public function testIsNotAvailableWhenAnotherProgramListens(string $answer): void
+    {
+        $program = new Process([PHP_BINARY, '-r', <<<'PHP'
+            $server = stream_socket_server('tcp://127.0.0.1:0');
+            echo stream_socket_get_name($server, false), "\n";
+            while ($connection = stream_socket_accept($server, 30)) {
+                fgets($connection);
+                fwrite($connection, $argv[1]);
+                fclose($connection);
+            }
+            PHP
+            , '--', $answer]);
+        $program->start();
+        $program->waitUntil(static fn (string $type, string $data): bool => str_contains($data, "\n"));
+        $address = trim($program->getOutput());
+        $server = new PhpFpmServer($address);
+
+        $this->assertFalse($server->isAvailable());
+        $this->expectException(ConnectException::class);
+        $this->expectExceptionMessage('Another program than PHP-FPM listens there (tcp://' . $address . ').');
+        $server->checkAvailability();
+    }
+
     /**
      * No worker takes the requests, and the system refuses the ones it can't keep. For a port, Linux makes them wait
      * instead, and macOS sometimes opens the connection before it resets it.
@@ -420,7 +515,7 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
         $client = new Client($this->testDocumentRoot, file: null, staticFiles: new StaticFiles(), server: new PhpFpmServer('/nowhere'));
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('PhpFpmServer can not give a session to the script');
+        $this->expectExceptionMessage('The server can not give a session to the script, PHP-FPM keeps its own ones');
 
         $client->request('GET', $url, RequestOptions::create()->session($session)->build());
     }
