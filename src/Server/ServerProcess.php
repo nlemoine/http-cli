@@ -77,7 +77,31 @@ final class ServerProcess
         $this->input = $isWatched ? new InputStream() : null;
         // The one that proc_open() runs too. It gets the command as arguments: it reads nothing in them.
         $command = $isWatched ? ['/bin/sh', '-c', self::WATCHDOG, 'sh', ...$command] : $command;
-        $this->process = new Process($command, $workingDirectory, $env, $this->input, null);
+        $this->process = new class($command, $workingDirectory, $env, $this->input, self::getCallerId()) extends Process {
+            /**
+             * @param list<string> $command
+             * @param array<string, string|false> $env
+             */
+            public function __construct(
+                array $command,
+                string $workingDirectory,
+                array $env,
+                ?InputStream $input,
+                private readonly int|false $callerId,
+            ) {
+                parent::__construct($command, $workingDirectory, $env, $input, null);
+            }
+
+            /**
+             * It reads the output a last time. In a copy of the current process, it would take it from the original.
+             */
+            public function __destruct()
+            {
+                if ($this->callerId === ServerProcess::getCallerId()) {
+                    parent::__destruct();
+                }
+            }
+        };
         // The process would keep everything
         $this->process->disableOutput();
     }
