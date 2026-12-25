@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\PhpFpmServer;
 use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -243,13 +244,29 @@ final class RequestConformanceTest extends AbstractServerTestCase
         ]],
     ];
 
+    /**
+     * The same for PHP-FPM, that Apache used too.
+     */
+    private const array PHP_FPM_DIFFERENCES = [
+        'path-info' => [self::NO_PATH_TRANSLATED],
+        'path-info-of-the-front-controller' => [self::NO_PATH_TRANSLATED],
+    ] + self::PHP_CGI_DIFFERENCES;
+
+    private const array NO_PATH_TRANSLATED = [
+        'reason' => 'nginx does not give it by default. With cgi.fix_pathinfo=0, PHP-FPM runs the file it names instead of the script.',
+        'values' => [
+            'server/PATH_TRANSLATED' => null,
+        ],
+    ];
+
     private const array ACCEPTED_DIFFERENCES = [
         BuiltInServer::class => self::BUILT_IN_SERVER_DIFFERENCES,
         PhpCgiServer::class => self::PHP_CGI_DIFFERENCES,
+        PhpFpmServer::class => self::PHP_FPM_DIFFERENCES,
     ];
 
     /**
-     * @param class-string<BuiltInServer|PhpCgiServer> $server
+     * @param class-string<BuiltInServer|PhpCgiServer|PhpFpmServer> $server
      */
     #[DataProvider('provideNames')]
     public function testTheScriptSeesTheRequestAsBehindAWebServer(string $server, string $name): void
@@ -275,17 +292,18 @@ final class RequestConformanceTest extends AbstractServerTestCase
         $names = array_keys(self::getRequests());
 
         $this->assertSame($names, array_keys(self::getRecordedResults()));
-        $this->assertSame([], array_diff(array_keys(self::BUILT_IN_SERVER_DIFFERENCES + self::PHP_CGI_DIFFERENCES), ['*', ...$names]));
+        $this->assertSame([], array_diff(array_keys(self::BUILT_IN_SERVER_DIFFERENCES + self::PHP_FPM_DIFFERENCES), ['*', ...$names]));
     }
 
     /**
-     * @return iterable<string, array{class-string<BuiltInServer|PhpCgiServer>, string}>
+     * @return iterable<string, array{class-string<BuiltInServer|PhpCgiServer|PhpFpmServer>, string}>
      */
     public static function provideNames(): iterable
     {
         foreach (array_keys(self::getRequests()) as $name) {
             yield $name . ' with php -S' => [BuiltInServer::class, $name];
             yield $name . ' with php-cgi' => [PhpCgiServer::class, $name];
+            yield $name . ' with php-fpm' => [PhpFpmServer::class, $name];
         }
     }
 

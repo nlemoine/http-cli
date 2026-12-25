@@ -12,6 +12,7 @@ use n5s\HttpCli\Request\Url;
 use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Server\Connection;
 use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\PhpFpmServer;
 use n5s\HttpCli\Server\ServerInterface;
 use n5s\HttpCli\Server\ServerParams;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
@@ -21,13 +22,17 @@ use Symfony\Component\Process\Process;
 abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
 {
     /**
-     * @param class-string<BuiltInServer|PhpCgiServer> $class
-     * @param list<string> $phpOptions
+     * @param class-string<BuiltInServer|PhpCgiServer|PhpFpmServer> $class
+     * @param list<string> $phpOptions The ones of the pool for PHP-FPM
      * @param array<string, string|false> $env
      * @param int ...$arguments The ones that only this server has, by name
      */
     protected static function createServerOf(string $class, array $phpOptions = [], array $env = [], int ...$arguments): ServerInterface
     {
+        if ($class === PhpFpmServer::class) {
+            return new PhpFpmServer(PhpFpmPool::getShared(self::getExecutable($class), $phpOptions)->address);
+        }
+
         return new $class(self::getExecutable($class), $phpOptions, $env, ...$arguments);
     }
 
@@ -41,10 +46,12 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         }
 
         if (DIRECTORY_SEPARATOR === '\\') {
-            self::markTestSkipped('PhpCgiServer does not work on Windows');
+            self::markTestSkipped('There is no php-fpm on Windows, and PhpCgiServer does not work there');
         }
 
-        $executable = dirname(PHP_BINARY) . '/' . preg_replace('/^php/', 'php-cgi', basename(PHP_BINARY));
+        // /usr/bin/php8.3 has /usr/bin/php-cgi8.3 and /usr/sbin/php-fpm8.3
+        [$directory, $name] = $class === PhpFpmServer::class ? [dirname(PHP_BINARY, 2) . '/sbin', 'php-fpm'] : [dirname(PHP_BINARY), 'php-cgi'];
+        $executable = $directory . '/' . preg_replace('/^php/', $name, basename(PHP_BINARY));
 
         if (! is_executable($executable)) {
             $message = $executable . ' is not installed';
@@ -70,8 +77,15 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
 
     protected function wait(ServerInterface $server, Connection ...$connections): void
     {
+        // Longer than any test, so that a request without an end fails instead of blocking the suite
+        $end = microtime(true) + 60;
+
         foreach ($connections as $connection) {
             while (! $connection->isClosed()) {
+                if (microtime(true) > $end) {
+                    $this->fail('The request never ends');
+                }
+
                 $server->select(1.0);
             }
         }
@@ -106,13 +120,22 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
      */
     protected function runCallerOf(string $class, string $code, array $environment = [], array $phpOptions = [], array $env = [], int ...$arguments): Process
     {
+        return $this->runCallerWith($class, [self::getExecutable($class), [], $env, ...$arguments], $code, $environment, $phpOptions);
+    }
+
+    /**
+     * @param class-string<ServerInterface> $class
+     * @param array<int|string, mixed> $serverArguments The ones of its constructor
+     * @param array<string, string> $environment
+     * @param list<string> $phpOptions
+     */
+    protected function runCallerWith(string $class, array $serverArguments, string $code, array $environment = [], array $phpOptions = []): Process
+    {
         $process = new Process([PHP_BINARY, '-d', 'display_errors=0', ...$phpOptions, '-r', sprintf(
-            'require %s; $server = new %s(%s, [], %s, ...%s); $script = new n5s\HttpCli\DocumentRoot\Script(realpath($argv[1] . "/index.php"), "/index.php"); %s',
+            'require %s; $server = new %s(...%s); $script = new n5s\HttpCli\DocumentRoot\Script(realpath($argv[1] . "/index.php"), "/index.php"); %s',
             var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
             $class,
-            var_export(self::getExecutable($class), true),
-            var_export($env, true),
-            var_export($arguments, true),
+            var_export($serverArguments, true),
             $code
         ), $this->testDocumentRoot], $this->tempDir, $environment);
 

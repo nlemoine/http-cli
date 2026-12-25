@@ -18,6 +18,11 @@ use n5s\HttpCli\Request\TransferOptions;
 interface ServerInterface
 {
     /**
+     * Whether it can give a session to the script, the one of TransferOptions. There must be none otherwise.
+     */
+    public function supportsSession(): bool;
+
+    /**
      * Start PHP for a request, without waiting for it: select() does the rest.
      *
      * When too many requests have a PHP already, this one waits for its turn, and select() starts PHP for it. What goes

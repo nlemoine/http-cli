@@ -36,7 +36,7 @@ class RequestOptionsTest extends TestCase
         $this->assertNull($options->bearerToken);
         $this->assertNull($options->userAgent);
         $this->assertEmpty($options->cookies);
-        $this->assertEmpty($options->session);
+        $this->assertNull($options->session);
     }
 
     // Constructor

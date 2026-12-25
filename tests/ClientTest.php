@@ -1455,13 +1455,23 @@ class ClientTest extends AbstractHttpCliTestCase
     /**
      * The limit of the timeout is tested with the server.
      *
-     * @param array<string, mixed> $session
+     * @param array<string, mixed>|null $session
      */
     #[DataProvider('transferOptionsProvider')]
-    public function testTheTimeoutAndTheSessionAreNotPartOfTheRequest(?RequestOptions $options, float $timeout, array $session): void
+    public function testTheTimeoutAndTheSessionAreNotPartOfTheRequest(?RequestOptions $options, float $timeout, ?array $session, bool $supportsSession = true): void
     {
-        $server = new class() implements ServerInterface {
+        $server = new class($supportsSession) implements ServerInterface {
             public ?TransferOptions $options = null;
+
+            public function __construct(
+                private readonly bool $supportsSession,
+            ) {
+            }
+
+            public function supportsSession(): bool
+            {
+                return $this->supportsSession;
+            }
 
             public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
             {
@@ -1490,7 +1500,7 @@ class ClientTest extends AbstractHttpCliTestCase
     }
 
     /**
-     * @return iterable<string, array{RequestOptions|null, float, array<string, mixed>}>
+     * @return iterable<string, array{0: RequestOptions|null, 1: float, 2: array<string, mixed>|null, 3?: bool}>
      */
     public static function transferOptionsProvider(): iterable
     {
@@ -1502,6 +1512,7 @@ class ClientTest extends AbstractHttpCliTestCase
         ]), 60.0, [
             'a' => 1,
         ]];
+        yield 'none, with a server that can not give one' => [null, 60.0, null, false];
     }
 
     public function testATimeoutStopsTheScript(): void

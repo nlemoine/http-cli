@@ -22,7 +22,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use stdClass;
 
-final class BuiltInServerTest extends AbstractServerContractTestCase
+final class BuiltInServerTest extends AbstractProcessServerContractTestCase
 {
     protected const string PHP_SAPI = 'cli-server';
 

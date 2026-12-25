@@ -43,21 +43,23 @@ Before you report, please look through the [published advisories](https://github
 
 ## What counts as a vulnerability
 
-The client starts PHP, with its built-in server or with `php-cgi`, to run a script from the document root you configure, as the same user and with the same permissions as the code that calls it. It replaces a web server, not a sandbox.
+The client starts PHP, with its built-in server or with `php-cgi`, to run a script from the document root you configure, as the same user and with the same permissions as the code that calls it. With `PhpFpmServer`, it starts nothing: it sends the request to a PHP-FPM pool that already runs, and the script has the user and the permissions of this pool. In both cases, it replaces a web server, not a sandbox.
 
 Please report these:
 
 - **Running something other than the intended script.** A request URL or option that makes the client run a file outside the configured document root, run code chosen by whoever controls the request, or change how the PHP binary is started.
 - **The executed script reaching into the calling process.** A way for the script's output to do more than produce a response, for example through the data the client reads back from the child process.
+- **Changing a PHP-FPM pool.** With `PhpFpmServer`, a request that changes the settings of the pool, or anything that the next requests of the real site would see, without the script doing it itself.
 - **Leaks between requests.** Session data, superglobals or uploaded files from one request showing up in another.
 - **Unsafe temporary files.** Uploaded file contents left behind on disk, or readable by other users.
 - **Serving a file that shouldn't be served.** With `StaticFiles` enabled, a request URL that returns a file outside the document root and the allowed roots, a hidden file, or a file whose extension isn't in the content type list (the source of a PHP script, for example).
 
 These aren't vulnerabilities:
 
-- **Anything the executed script does on its own.** It runs with your permissions on purpose.
-- **Environment variables of the calling process.** The PHP process inherits them, like any process you start, so `getenv()` can read them, and `$_ENV` when `variables_order` contains `E`.
+- **Anything the executed script does on its own.** It runs with your permissions on purpose, or with the ones of the PHP-FPM pool you choose.
+- **Environment variables of the calling process.** A PHP process that the client starts inherits them, like any process you start, so `getenv()` can read them, and `$_ENV` when `variables_order` contains `E`.
 - **What PHP itself keeps in a process that you choose to keep**, with `maxRequests` of `PhpCgiServer`: OPcache, APCu, persistent connections and the memory of the extensions are shared by the requests of this server, as with PHP-FPM.
+- **Who can reach your PHP-FPM pool, and what it is allowed to do.** The address you give to `PhpFpmServer`, the rights of the socket and the configuration of the pool are yours. The connection is not encrypted.
 - **Variables you choose to pass to the script**, with `serverParams`, `env` or `phpOptions`.
 - **Files you choose to serve** with `StaticFiles`: the extensions you add to the content types, and the files of the directories you list in `allowedRoots`.
 - **Problems in Guzzle, Symfony HttpClient or WordPress Requests themselves.** Please report those to the project concerned.

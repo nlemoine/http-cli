@@ -21,7 +21,8 @@ final readonly class RequestOptions
      * @param list<MultipartPart> $multipart Multipart form data parts
      * @param array{0: string, 1: string}|null $basicAuth Basic auth as [username, password]
      * @param array<string, mixed> $cookies Cookies as name => value pairs, a value may be an array
-     * @param array<string, mixed> $session What the session of the script holds when it starts it
+     * @param array<string, mixed>|null $session What the session of the script holds when it starts it. Null gives an empty
+     *                                           one, if the server can give one.
      */
     public function __construct(
         public ?float $timeout = null,
@@ -35,7 +36,7 @@ final readonly class RequestOptions
         public ?string $bearerToken = null,
         public ?string $userAgent = null,
         public array $cookies = [],
-        public array $session = [],
+        public ?array $session = null,
     ) {
         $this->validate();
     }

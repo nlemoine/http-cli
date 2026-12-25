@@ -52,9 +52,9 @@ final class RequestOptionsBuilder
     private array $cookies = [];
 
     /**
-     * @var array<string, mixed>
+     * @var array<string, mixed>|null
      */
-    private array $session = [];
+    private ?array $session = null;
 
     /**
      * Set request timeout in seconds, 0 for no limit

@@ -24,6 +24,12 @@ abstract class Connection
     private const int CHUNK_SIZE = 65536;
 
     /**
+     * Seconds left to the system to open the connection, when the limits of the request are longer. Nothing else goes on
+     * meanwhile, but only the port of a server that is busy or far needs more than an instant.
+     */
+    private const float CONNECT_TIMEOUT = 5.0;
+
+    /**
      * The next bytes to send. Emptied by a server that refuses them.
      */
     protected string $buffer = '';
@@ -380,11 +386,12 @@ abstract class Connection
      */
     protected function connect(string $address): void
     {
+        $timeout = min(self::CONNECT_TIMEOUT, $this->options->timeout ?: INF, $this->options->idleTimeout ?? INF);
         // The default context could have options for the requests that the application sends elsewhere
-        $socket = @stream_socket_client($address, $errorCode, $errorMessage, 5, STREAM_CLIENT_CONNECT, stream_context_create());
+        $socket = @stream_socket_client($address, $errorCode, $errorMessage, $timeout, STREAM_CLIENT_CONNECT, stream_context_create());
 
         if ($socket === false) {
-            throw new ConnectException(sprintf('Could not connect to PHP: %s', $errorMessage), (int) $errorCode);
+            throw new ConnectException(sprintf('Could not connect to PHP: %s (%s)', $errorMessage, $address), (int) $errorCode);
         }
 
         stream_set_blocking($socket, false);

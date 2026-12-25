@@ -103,7 +103,7 @@ PHP fills them from the request. Instead of a `GlobalsHandler`:
 - `getProcess()` is removed. Use `getErrorOutput()` to debug. `isStarted()` told a script from a static file: check the headers or the content instead.
 - `getHeaders()` has all the headers of PHP. `X-Powered-By` is there when `expose_php` is on (`phpOptions: ['-d', 'expose_php=0']` removes it), and the default type is written `Content-type`: compare the names without their case.
 - The response of a `HEAD` request has no content.
-- `getReasonPhrase()` and `getErrorOutput()` are new. `getSession()` can return `null` with `Client::send()`, never with `Client::request()`.
+- `getReasonPhrase()` and `getErrorOutput()` are new. `getSession()` can return `null` with `Client::send()` and with `PhpFpmServer`, never with `Client::request()` and the other servers.
 
 The constructor has other parameters, in another order: `statusCode`, `headers`, `content`, `session`, `errorOutput`, `reasonPhrase`. Only the first three are required.
 
@@ -111,6 +111,7 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 
 - `maxRedirects()`, `extra()`, `extras()` and `RequestOptions::toArray()` are removed. The client never followed a redirect.
 - `timeout(0)` means no limit. It was refused.
+- The `session` property of `RequestOptions` is `null` when you don't call `session()`. It was an empty array. The script still gets an empty session.
 - `formParams()` and `multipart()` fill `$_POST` and `$_FILES` for a `POST` only. For another method, read `php://input`. With a `GET`, `formParams()` filled the query string: use `query()`.
 - The script gets strings from `formParams()`, `query()` and `cookies()`: `true` is `"1"`, `1.5` is `"1.5"`, `false` is an empty string in a cookie, and a `null` is left out of the form. PHP changes the names, `a.b` is `a_b`, and `tags[]` is an array, in a multipart body too.
 - The `Content-Type` decides how PHP reads the body. If you give `application/json` with `formParams()`, `$_POST` is empty. A `body()` in `multipart/form-data` fills `$_POST` and `$_FILES`.

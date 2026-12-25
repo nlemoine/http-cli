@@ -332,6 +332,11 @@ final class PendingResponseTest extends TestCase
             ) {
             }
 
+            public function supportsSession(): bool
+            {
+                throw new LogicException('Not used');
+            }
+
             public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
             {
                 throw new LogicException('Not used');

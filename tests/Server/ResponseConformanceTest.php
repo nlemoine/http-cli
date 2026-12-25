@@ -7,6 +7,7 @@ namespace n5s\HttpCli\Tests\Server;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Server\BuiltInServer;
 use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\PhpFpmServer;
 use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -114,13 +115,25 @@ final class ResponseConformanceTest extends AbstractServerTestCase
         'status-line-then-code' => self::BUILT_IN_SERVER_DIFFERENCES['status-line-then-code'],
     ];
 
+    /**
+     * The same for PHP-FPM, that Apache used too.
+     */
+    private const array PHP_FPM_DIFFERENCES = [
+        'early-flush-then-status' => self::PHP_CGI_DIFFERENCES['early-flush-then-status'],
+        'headers-sent-after-flush' => self::PHP_CGI_DIFFERENCES['headers-sent-after-flush'],
+        'multiple-headers' => self::PHP_CGI_DIFFERENCES['multiple-headers'],
+        'no-content' => self::PHP_CGI_DIFFERENCES['no-content'],
+        'status-line-then-code' => self::PHP_CGI_DIFFERENCES['status-line-then-code'],
+    ];
+
     private const array ACCEPTED_DIFFERENCES = [
         BuiltInServer::class => self::BUILT_IN_SERVER_DIFFERENCES,
         PhpCgiServer::class => self::PHP_CGI_DIFFERENCES,
+        PhpFpmServer::class => self::PHP_FPM_DIFFERENCES,
     ];
 
     /**
-     * @param class-string<BuiltInServer|PhpCgiServer> $server
+     * @param class-string<BuiltInServer|PhpCgiServer|PhpFpmServer> $server
      */
     #[DataProvider('provideNames')]
     public function testTheResponseIsTheOneOfAWebServer(string $server, string $name): void
@@ -147,13 +160,14 @@ final class ResponseConformanceTest extends AbstractServerTestCase
     }
 
     /**
-     * @return iterable<string, array{class-string<BuiltInServer|PhpCgiServer>, string}>
+     * @return iterable<string, array{class-string<BuiltInServer|PhpCgiServer|PhpFpmServer>, string}>
      */
     public static function provideNames(): iterable
     {
         foreach (self::getScripts() as $name) {
             yield $name . ' with php -S' => [BuiltInServer::class, $name];
             yield $name . ' with php-cgi' => [PhpCgiServer::class, $name];
+            yield $name . ' with php-fpm' => [PhpFpmServer::class, $name];
         }
     }
 
