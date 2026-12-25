@@ -10,6 +10,7 @@ use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Server\Connection;
 use n5s\HttpCli\Server\ServerInterface;
+use n5s\HttpCli\Server\TemporaryDirectory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -700,6 +701,68 @@ abstract class AbstractServerContractTestCase extends AbstractServerTestCase
 
         $this->assertNothingIsLeft();
         $this->assertDirectoryDoesNotExist(dirname((string) file_get_contents($this->tempDir . '/directory')));
+    }
+
+    /**
+     * No code of the caller runs then.
+     */
+    #[RequiresPhpExtension('posix')]
+    public function testNoProcessIsLeftWhenTheCallerIsKilled(): void
+    {
+        $this->createTestFile('index', '<?php file_put_contents(dirname(__DIR__) . "/directory", dirname(ini_get("upload_tmp_dir"), 1)); touch(dirname(__DIR__) . "/pid-" . getmypid()); sleep(30);');
+
+        // Each process could keep the others alive with what it inherits
+        $this->runCaller(<<<'PHP'
+            for ($i = 0; $i < 3; $i++) {
+                $connections[] = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
+            }
+            for ($end = microtime(true) + 20; count(glob(dirname($script->realPath, 2) . '/pid-*')) < 3 && microtime(true) < $end;) {
+                $server->select(0.1);
+            }
+            posix_kill(getmypid(), 9);
+            PHP);
+
+        // It can't be removed then, only the process of the caller could do it
+        $directory = (string) file_get_contents($this->tempDir . '/directory');
+        $this->assertStringContainsString('/n5s-http-cli-', $directory);
+        (new TemporaryDirectory($directory))->remove();
+        $ids = array_map(static fn (string $file): string => substr(basename($file), 4), glob($this->tempDir . '/pid-*') ?: []);
+        $this->assertCount(3, $ids);
+
+        for ($end = microtime(true) + 5; ($output = shell_exec('ps -o pid= -p ' . implode(',', $ids))) !== null && microtime(true) < $end;) {
+            usleep(10_000);
+        }
+
+        $this->assertNull($output);
+    }
+
+    /**
+     * The copy keeps the standard input of the shell that watches PHP open.
+     */
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testStopsAScriptWhenTheCallerHasACopy(): void
+    {
+        $this->createTestFile('index', '<?php ' . self::REMEMBER . ' sleep(30);');
+
+        $output = $this->runCaller(<<<'PHP'
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
+            while (! is_file(dirname($script->realPath, 2) . '/directory') && ! $connection->isClosed()) {
+                $server->select(0.1);
+            }
+            $id = pcntl_fork();
+            if ($id === 0) {
+                sleep(30);
+                exit;
+            }
+            $server->stop($connection);
+            echo posix_kill((int) file_get_contents(dirname($script->realPath, 2) . '/pid'), 0) ? 'running' : 'stopped';
+            posix_kill($id, 9);
+            pcntl_waitpid($id, $status);
+            PHP)->getOutput();
+
+        $this->assertSame('stopped', $output);
+        $this->assertNothingIsLeft();
     }
 
     public function testDoesNotWaitForTheProgramsThatTheScriptLeaves(): void

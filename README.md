@@ -277,7 +277,6 @@ What it brings:
 - PHP reads the `.user.ini` files.
 - PHP doesn't keep the body of the request in memory. For an upload of 100 MB, it takes about 100 MB less.
 - There is no port. The client and PHP talk through a Unix socket, in a directory that only your user can open.
-- PHP ends with your process, even when a `kill -9` ends it. Only temporary files are left then. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends.
 - PHP waits for a client that is busy, it never gives up a large response.
 
 It is not faster by default: each request starts a new process with both servers, and `php-cgi` takes some milliseconds more. It is much faster when you [keep the processes](#keeping-the-processes).
@@ -331,7 +330,7 @@ What to know:
 
 With Guzzle, Symfony HttpClient and WordPress Requests, a client runs 6 PHP processes at once by default. The other requests wait for their turn, in the order they were started. The wait doesn't count in the timeouts, so you can start as many requests as you want.
 
-Raise `maxHostConnections` when your scripts spend their time waiting (for a database or another site), or when your machine has more than 6 processors. Raise it too when your scripts wait for each other: with a limit of 6, 7 scripts that need each other reach their timeout. Lower it on a small machine, or when your host limits the number of processes. The limit is the one of a `Client`: two clients run up to 12 processes, unless you give them the same `server`.
+Raise `maxHostConnections` when your scripts spend their time waiting (for a database or another site), or when your machine has more than 6 processors. Raise it too when your scripts wait for each other: with a limit of 6, 7 scripts that need each other reach their timeout. Lower it on a small machine, or when your host limits the number of processes: two small `sh` processes watch each PHP, except on Windows. The limit is the one of a `Client`: two clients run up to 12 processes, unless you give them the same `server`.
 
 No option limits the wait itself. A synchronous request waits for all the ones you have started before it, and scripts that never end block the next requests: give a `timeout` to Guzzle, which has none by default. With Symfony HttpClient, a response that waits follows the `timeout` of the ones that run when it is longer than its own.
 
@@ -522,6 +521,7 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **Responses of Symfony HttpClient**: `stream()` gives nothing before the end of the script, and the whole body is kept in memory, even with `'buffer' => false`. If the script fails after its headers, you get the exception but not the status. A response that is destroyed without being read waits for the end of the script, not only for its headers. The ones you still have when your process ends are waited for too. Call `cancel()` to stop PHP.
 - **Large responses of Symfony HttpClient**: PHP gives up a large response that nobody reads for ten seconds, and the response throws a `TransportExceptionInterface`. Reading any response of the client is enough to receive the others.
 - **Fatal errors**: A script that ends with a fatal error returns a `500`, as in production, unless it had already set another status or sent its headers. With `display_errors` on, the status stays `200`, as with any web server.
+- **End of your process**: PHP ends with it, even when a `kill -9` ends it. Only temporary files are left then. A script that is given up, after a timeout or a `cancel()`, is killed at once too: its shutdown functions don't run. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends. On Windows, or without a `/bin/sh`, a process that is killed can leave PHP running.
 - **SAPI**: `PHP_SAPI` is `cli-server`. Some front controllers return `false` in this case to let the server send a static file: the response is then a `404` that tells to enable [static files](#static-files).
 - **Response headers**: They are the ones of PHP, `X-Powered-By` included when `expose_php` is on, and with the default type spelled `Content-type`. A repeated header is not joined into one, a `204` and a `304` keep their `Content-type`, and a `Status:` header doesn't change the status.
 - **Request headers**: `getallheaders()` keeps the case you give to the names, and a name with a `_` or a `.` reaches the script. `SERVER_NAME` and `SERVER_PORT` come from the URL, even with another `Host` header.
