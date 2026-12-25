@@ -462,19 +462,23 @@ abstract class AbstractProcessServer extends AbstractServer
             return null;
         }
 
-        $data = (string) @file_get_contents($process->directory->getPath(self::SESSION_FILE));
+        // The script can write anything there, or remove the file. An enum that the calling process can't load makes the
+        // whole session unreadable. The autoloaders or the error handler of this process can throw then. The page itself is
+        // fine, so the response is kept.
+        try {
+            $data = (string) @file_get_contents($process->directory->getPath(self::SESSION_FILE));
 
-        if ($data === $files[self::SESSION_FILE]) {
-            return $session;
+            if ($data === $files[self::SESSION_FILE]) {
+                return $session;
+            }
+
+            $data = @unserialize($data, [
+                'allowed_classes' => [stdClass::class],
+            ]);
+        } catch (Throwable) {
+            return [];
         }
 
-        // The script can write anything there
-        $data = @unserialize($data, [
-            'allowed_classes' => [stdClass::class],
-        ]);
-
-        // An enum that the calling process can't load makes the whole session unreadable. The page itself is fine, so the
-        // response is kept.
         return is_array($data) ? $data : [];
     }
 
