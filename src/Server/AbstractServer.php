@@ -26,7 +26,7 @@ use WeakReference;
 abstract class AbstractServer implements ServerInterface
 {
     /**
-     * File of the directory of a request that holds the given session, for both directions
+     * File of the directory of a process that holds the given session, for both directions
      */
     protected const string SESSION_FILE = 'session';
 
@@ -49,7 +49,7 @@ abstract class AbstractServer implements ServerInterface
     private array $requests = [];
 
     /**
-     * What this object keeps on the disk: the sessions of PHP, and a directory for each request that is not over
+     * What this object keeps on the disk: the sessions of PHP, and the directory of each process
      */
     private ?TemporaryDirectory $directory = null;
 
@@ -183,7 +183,7 @@ abstract class AbstractServer implements ServerInterface
         $id = spl_object_id($connection);
 
         // Not the one of another process, of which this one is a copy
-        if (isset($this->requests[$id]) && $this->requests[$id]['processId'] === self::getProcessId()) {
+        if (isset($this->requests[$id]) && $this->requests[$id]['processId'] === ServerProcess::getCallerId()) {
             $this->close($id, new TransportException('The request was canceled.'));
         }
     }
@@ -234,7 +234,7 @@ abstract class AbstractServer implements ServerInterface
             'connection' => $connection,
             'process' => $process,
             'maxHostConnections' => $maxHostConnections,
-            'processId' => self::getProcessId(),
+            'processId' => ServerProcess::getCallerId(),
             'files' => $options->session === null ? $files : $files + [
                 self::SESSION_FILE => self::serialize($options->session),
             ],
@@ -246,7 +246,7 @@ abstract class AbstractServer implements ServerInterface
                 $this->startProcess($id);
             } catch (Throwable $e) {
                 unset($this->requests[$id]);
-                $process->directory->remove();
+                $process->stop();
 
                 throw $e;
             }
@@ -256,9 +256,9 @@ abstract class AbstractServer implements ServerInterface
     }
 
     /**
-     * @return TemporaryDirectory The one of a request, that is created when it has its turn
+     * @return TemporaryDirectory The one of a new process, that is created when it starts
      */
-    protected function getRequestDirectory(): TemporaryDirectory
+    protected function getProcessDirectory(): TemporaryDirectory
     {
         // A short name: the path of a Unix socket is limited
         return new TemporaryDirectory($this->getDirectory()->getPath(bin2hex(random_bytes(4))));
@@ -268,7 +268,7 @@ abstract class AbstractServer implements ServerInterface
      * @param array<string, string> $settings Entries of php.ini, on top of the ones of every server
      * @return list<string> Arguments for the PHP binary. The ones of the user win.
      */
-    protected function getPhpOptions(TemporaryDirectory $requestDirectory, array $settings): array
+    protected function getPhpOptions(TemporaryDirectory $processDirectory, array $settings): array
     {
         $sessionPath = $this->getDirectory()->getPath('sessions');
         $settings += [
@@ -281,7 +281,7 @@ abstract class AbstractServer implements ServerInterface
             'session.save_handler' => 'files',
             // PHP looks for a depth and a mode before the first ones, these are the default values
             'session.save_path' => str_contains($sessionPath, ';') ? '0;600;' . $sessionPath : $sessionPath,
-            'upload_tmp_dir' => $requestDirectory->path,
+            'upload_tmp_dir' => $processDirectory->path,
         ];
 
         return [...self::getSettingOptions($settings), ...$this->phpOptions];
@@ -364,13 +364,12 @@ abstract class AbstractServer implements ServerInterface
     {
         ['connection' => $connection, 'process' => $process, 'files' => $files] = $this->requests[$id];
         $connection->startTimer();
-        $process->directory->create();
+        $process->start();
 
+        // PHP reads them when it gets the request
         foreach ($files as $name => $contents) {
             $process->directory->write($name, $contents);
         }
-
-        $process->start();
     }
 
     private function update(int $id): void
@@ -387,7 +386,7 @@ abstract class AbstractServer implements ServerInterface
             return;
         }
 
-        if ($processId !== self::getProcessId()) {
+        if ($processId !== ServerProcess::getCallerId()) {
             // This process is a copy of the one that waits for the response, and would take it
             unset($this->requests[$id]);
             $connection->close(exception: new TransportException('The request belongs to the process that has started it.'));
@@ -488,7 +487,7 @@ abstract class AbstractServer implements ServerInterface
     }
 
     /**
-     * Stop the process of a request, remove its files and give the result to its connection.
+     * Stop the process of a request, and give the result to its connection.
      */
     private function close(int $id, ?Throwable $exception = null): void
     {
@@ -497,11 +496,11 @@ abstract class AbstractServer implements ServerInterface
         }
 
         ['connection' => $connection, 'process' => $process] = $this->requests[$id];
-        $process->stop();
-        $errorOutput = $this->getErrorOutput($connection, $process);
         $session = $exception === null ? $this->readSession($id) : null;
         unset($this->requests[$id]);
-        $process->directory->remove();
+        // It gives the rest of the error output too
+        $process->stop();
+        $errorOutput = $this->getErrorOutput($connection, $process);
         $connection->close($errorOutput, $session, $exception);
 
         if ($this->isShutDown && $this->requests === []) {
@@ -546,7 +545,7 @@ abstract class AbstractServer implements ServerInterface
         $directory = new TemporaryDirectory((realpath(sys_get_temp_dir()) ?: sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'n5s-http-cli-' . bin2hex(random_bytes(8)));
         $directory->create();
         $this->directory = $directory;
-        $this->processId = self::getProcessId();
+        $this->processId = ServerProcess::getCallerId();
         (new TemporaryDirectory($directory->getPath('sessions')))->create();
 
         // A fatal error runs the shutdown functions and not the destructors. Registered by another one to be the last: the
@@ -572,15 +571,9 @@ abstract class AbstractServer implements ServerInterface
             $this->stop($connection);
         }
 
-        if ($this->directory !== null && self::getProcessId() === $this->processId) {
+        if ($this->directory !== null && ServerProcess::getCallerId() === $this->processId) {
             $this->directory->remove();
             $this->directory = null;
         }
-    }
-
-    private static function getProcessId(): int|false
-    {
-        // Some hosts disable it
-        return function_exists('getmypid') ? getmypid() : false;
     }
 }

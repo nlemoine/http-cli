@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Server;
 
 use n5s\HttpCli\Exception\ConnectException;
+use n5s\HttpCli\Exception\TransportException;
 use Symfony\Component\Process\Exception\ExceptionInterface;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 /**
- * A process of PHP that listens, with its private directory and what it writes to the error output.
+ * A process of PHP that listens, with its private directory and what it writes to the error output. The directory exists
+ * as long as the process does.
  *
  * @internal
  */
@@ -39,6 +41,11 @@ final class ServerProcess
     private const string WATCHDOG = 'trap \'kill -9 $http_cli_pid && wait $http_cli_pid\' TERM; exec 3<&0; "$@" & http_cli_pid=$!; exec 2>/dev/null; (read -r line <&3; kill -9 $http_cli_pid) & w=$!; wait $http_cli_pid; s=$?; trap \'\' TERM; kill -9 $w; wait $w; exit $s';
 
     private readonly Process $process;
+
+    /**
+     * ID of the process that has started this one, null before. A copy of it, made with pcntl_fork(), has this object too.
+     */
+    private int|false|null $callerId = null;
 
     /**
      * Standard input of the watchdog
@@ -71,10 +78,13 @@ final class ServerProcess
     }
 
     /**
-     * @throws ConnectException
+     * @throws TransportException When the directory can't be created, or PHP can't be started. stop() removes what is left.
      */
     public function start(): void
     {
+        $this->callerId = self::getCallerId();
+        $this->directory->create();
+
         // Without this object, that the process would keep alive
         $errorOutput = &$this->errorOutput;
         $hasOutput = &$this->hasOutput;
@@ -98,13 +108,14 @@ final class ServerProcess
     }
 
     /**
-     * It reads the output of the process too: PHP waits when nobody does.
+     * It reads the output of the process too: PHP waits when nobody does. A copy of the current process gets false, and
+     * leaves the output to the original.
      */
     public function isRunning(): bool
     {
         $this->hasOutput = false;
 
-        return $this->process->isRunning();
+        return $this->callerId === self::getCallerId() && $this->process->isRunning();
     }
 
     /**
@@ -120,10 +131,27 @@ final class ServerProcess
         return $this->errorOutput;
     }
 
+    /**
+     * Stop the process and remove its directory. It does nothing in a copy of the current process.
+     */
     public function stop(): void
     {
+        if ($this->callerId !== self::getCallerId()) {
+            return;
+        }
+
         // The signal can come before the shell knows which process to kill
         $this->input?->close();
         $this->process->stop(self::STOP_TIMEOUT);
+        $this->directory->remove();
+    }
+
+    /**
+     * ID of the process that runs this code: the one that starts the processes of PHP, or a copy of it.
+     */
+    public static function getCallerId(): int|false
+    {
+        // Some hosts disable it
+        return function_exists('getmypid') ? getmypid() : false;
     }
 }

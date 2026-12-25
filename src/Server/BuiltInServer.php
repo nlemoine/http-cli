@@ -58,7 +58,7 @@ final class BuiltInServer extends AbstractServer
     {
         $secret = bin2hex(random_bytes(16));
         $connection = new HttpConnection($request, $secret, $options);
-        $directory = $this->getRequestDirectory();
+        $directory = $this->getProcessDirectory();
         $process = new ServerProcess([
             $this->getPhpExecutable(),
             ...$this->getPhpOptions($directory, [
