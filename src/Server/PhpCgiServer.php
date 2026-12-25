@@ -162,14 +162,12 @@ final class PhpCgiServer extends AbstractProcessServer
     private static function getSocketPath(TemporaryDirectory $directory): string
     {
         $path = $directory->getPath(ServerProcess::SOCKET_FILE);
-        // Of the system, without the NUL byte
-        $maxLength = PHP_OS_FAMILY === 'Linux' ? 107 : 103;
 
-        if (strlen($path) > $maxLength) {
+        if (strlen($path) > FastCgiConnection::MAX_SOCKET_PATH_LENGTH) {
             throw new ConnectException(sprintf(
                 'The path of the socket of php-cgi is too long, %d bytes instead of %d: "%s". Choose a shorter temporary directory, with the TMPDIR variable for example.',
                 strlen($path),
-                $maxLength,
+                FastCgiConnection::MAX_SOCKET_PATH_LENGTH,
                 $path
             ));
         }

@@ -54,7 +54,7 @@ When you make a request, the library:
 3. Sends the request to it: PHP fills the superglobals, parses the forms and the uploads, and runs your script as it does behind a web server
 4. Reads the response, stops PHP and gives you a `Response` object
 
-Another program of the machine that connects to this port gets a `403`. `php-cgi` can replace the built-in server, without any port: see [Choosing the Server](#choosing-the-server).
+Another program of the machine that connects to this port gets a `403`. `php-cgi` can replace the built-in server, without any port, and so can a PHP-FPM that already runs: see [Choosing the Server](#choosing-the-server).
 
 ## Framework Adapters
 
@@ -223,6 +223,8 @@ An object of the session is a `__PHP_Incomplete_Class` for you, and the object a
 
 An application can set its own session handler, as Symfony does. It then keeps its session itself: `session()` is not read, and `getSession()` gives back what you gave. Send the cookie of the session with the next request, as a browser does. The sessions that PHP stores last as long as the server.
 
+`PhpFpmServer` can't do this: PHP-FPM keeps the sessions itself, a request with `session()` throws an `InvalidArgumentException`, and `getSession()` returns `null`. See [Using a Running PHP-FPM](#using-a-running-php-fpm).
+
 The adapters have no such option: PHP keeps the sessions as usual, and the script finds its session again when the request sends the cookie back.
 
 ## Response
@@ -234,7 +236,7 @@ $response->getStatusCode();   // 200
 $response->getReasonPhrase(); // 'OK'
 $response->getHeaders();      // ['Content-Type: application/json', ...]
 $response->getContent();      // Response body as string
-$response->getSession();      // Session data array
+$response->getSession();      // Session data array, null with PhpFpmServer
 $response->getErrorOutput();  // What PHP and the script wrote to the error output, such as the message of a fatal error
 ```
 
@@ -269,9 +271,9 @@ use n5s\HttpCli\Server\PhpCgiServer;
 $client = new Client('/path/to/your/app', server: new PhpCgiServer());
 ```
 
-It has the same three parameters, and `maxRequests`, which [keeps the processes](#keeping-the-processes). The library never takes it by itself.
+It has the same three parameters, and `maxRequests`, which [keeps the processes](#keeping-the-processes). The library never takes it by itself. When your site already runs with PHP-FPM, `PhpFpmServer` can [use it](#using-a-running-php-fpm).
 
-What it brings:
+What `PhpCgiServer` brings:
 
 - The script gets and sends almost the same thing as behind a web server: `Status:` headers work, and there is no router in the stack traces.
 - PHP reads the `.user.ini` files.
@@ -326,6 +328,47 @@ What to know:
 - **Programs that a script leaves behind**: What they write to the error output can be in the one of another request.
 - **`pcntl_fork()` in a script**: The copy must end with `posix_kill(getmypid(), SIGKILL)`. With `exit`, it waits for other requests, as `php-cgi` does, and nobody stops it.
 
+### Using a Running PHP-FPM
+
+`PhpFpmServer` sends the requests to a pool of PHP-FPM that already runs, the one of your site for example. The library never starts, stops or configures it:
+
+```php
+use n5s\HttpCli\Client;
+use n5s\HttpCli\Server\PhpFpmServer;
+
+$client = new Client('/var/www/public', server: new PhpFpmServer('/run/php/php8.4-fpm.sock'));
+$client = new Client('/var/www/public', server: new PhpFpmServer('127.0.0.1:9000'));
+```
+
+Choose it when the script must run exactly as on your site, with the same user, the same `php.ini` and the same OPcache, for example to warm up a cache from a cron job. It is also the fastest one from the first request, because there is no PHP to start. For tests, take one of the two others: they need nothing that runs, and leave nothing in the PHP of your site.
+
+The address is the value of the `listen` directive of the pool, in a file such as `/etc/php/8.4/fpm/pool.d/www.conf`. It is also what `fastcgi_pass` has in the configuration of nginx, `unix:/run/php/php8.4-fpm.sock` for example. It can be the absolute path of a socket, with or without `unix:`, a host and a port (`127.0.0.1:9000`, `[::1]:9000`), or a port alone, which is one of `127.0.0.1`. Anything else throws an `InvalidArgumentException`.
+
+When nothing listens there, or when your user has no right to open the socket, the request throws a `ConnectException` at once, with the address and the reason. Look at `listen.owner`, `listen.group` and `listen.mode` in the second case.
+
+What differs from the other servers:
+
+- **User**: The script runs as the user of the pool, `www-data` for example, not as yours. The files it creates belong to this user. Your own user must be able to read the script too: the library looks at it first, and answers with a `403` when it can't.
+- **Files**: The pool must see your document root under the same path. It doesn't in a container or with a `chroot` that has another one. When it can't open the script, or refuses its extension, the response is its own `404` or `403`.
+- **Configuration**: It is the one of the pool. There is no `phpExecutable`, `phpOptions` nor `env`, and the script doesn't get the environment of your process. `PATH_TRANSLATED` is never sent.
+- **Fatal errors**: When the `php.ini` of the pool has `display_errors` on, the status is a `200` and the message is in the content.
+- **Changes of your files**: The pool decides when it sees them. With the default settings, it can take 2 seconds for a script that OPcache has compiled, and 5 minutes for a `.user.ini`. When a script is a link that gets another target, or when your document root goes through a link that you move to another release, the script of the URL stays the old one until PHP-FPM is reloaded, unless the pool has `opcache.revalidate_path=1`. Without OPcache, it takes 2 minutes. With `opcache.validate_timestamps=0`, no change is seen before a reload.
+- **Sessions**: The pool keeps them, with your real ones. Send the cookie of the session with the next request, as a browser does. A request with `session()` throws an `InvalidArgumentException`, even with an empty array, and `getSession()` returns `null`.
+- **Error output**: `getErrorOutput()` only has what the pool sends with the response: the errors of PHP and `error_log()`, unless the `error_log` setting sends them to a file. It is empty when `fastcgi.logging` is off, as in the official Docker images. What the script writes to `php://stderr` is not there.
+- **SAPI**: `PHP_SAPI` is `fpm-fcgi`. `fastcgi_finish_request()` works: you get the response, and the script goes on.
+- **Requests and responses**: What is said of [`PhpCgiServer`](#choosing-the-server) about the server parameters, the request headers, the reason phrase, the large bodies and the streaming is also true here.
+- **Timeouts**: A timeout or a `cancel()` closes the connection, but nobody can stop the script: it goes on in the pool until it writes something or ends. When all the workers of the pool are busy, the request waits for one, and this wait counts in the timeouts. A request that is given up while it waits can still run later.
+- **Pool that is full**: When too many requests wait already (`listen.backlog`), the request throws a `ConnectException` and is not sent: at once with a socket, after its timeout or 5 seconds with a port on Linux. With a port on macOS, the response can also be a `500`. The library never sends a request twice.
+- **Reload**: When PHP-FPM is reloaded or a worker crashes, its requests get a `500`, or a `TransportException` when a part of the response has arrived. The script may have run to its end, in part, or not at all.
+
+**Don't call the pool that runs your own code**, unless it has workers to spare. A site that sends a request to its own pool keeps one worker while it waits for another one. When all the workers do this, none is left to answer, and all of them wait until their timeout. Use another pool for these requests, or another server. If you can't, give them a short `timeout`, and keep `pm.max_children` well above the number of visitors who can trigger one at the same time.
+
+`maxHostConnections` is still the number of requests that the client sends at once. Keep it below `pm.max_children`, so that your visitors find a worker too.
+
+The pool can be on another machine if it has the same files under the same path. The requests are not encrypted, and PHP-FPM runs what anybody who can connect asks: only do it on a network you trust.
+
+PHP-FPM doesn't exist on Windows. The address of another FastCGI server may work there, but it is not tested.
+
 ### Requests at the Same Time
 
 With Guzzle, Symfony HttpClient and WordPress Requests, a client runs 6 PHP processes at once by default. The other requests wait for their turn, in the order they were started. The wait doesn't count in the timeouts, so you can start as many requests as you want.
@@ -336,13 +379,13 @@ No option limits the wait itself. A synchronous request waits for all the ones y
 
 ### PHP Settings
 
-For `php-cgi`, see also [Choosing the Server](#choosing-the-server). The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` (except when you [keep the processes](#keeping-the-processes)), `display_errors=0` and `log_errors=1`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
+For `php-cgi`, see also [Choosing the Server](#choosing-the-server). With `PhpFpmServer`, the settings are the ones of the pool, and this section doesn't apply. The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` (except when you [keep the processes](#keeping-the-processes)), `display_errors=0` and `log_errors=1`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
 
 Leave `display_errors` off, as in production: PHP answers a fatal error with a `500` only when it doesn't display it. The message is in `getErrorOutput()`, unless your `error_log` setting sends it elsewhere.
 
 ### Environment and `$_SERVER`
 
-PHP inherits the environment of your process, and `env` adds to it: the script reads it with `getenv()`. A variable that your process sets with `putenv()` must be in its `$_ENV` too. `$_ENV` has it too when `variables_order` contains `E`, which is not the case in the `php.ini` files that come with PHP. `$_SERVER` only has the entries of the request, and the ones you give:
+Except with `PhpFpmServer`, PHP inherits the environment of your process, and `env` adds to it: the script reads it with `getenv()`. A variable that your process sets with `putenv()` must be in its `$_ENV` too. `$_ENV` has it too when `variables_order` contains `E`, which is not the case in the `php.ini` files that come with PHP. `$_SERVER` only has the entries of the request, and the ones you give:
 
 ```php
 $client = new Client(
@@ -359,7 +402,7 @@ $client = new Client(
 
 ### Sharing a Server
 
-Several clients can use the same server, for example to give each document root its own `Client`. PHP then keeps the sessions of all of them in the same place. A clone of a `Client` uses the same server too, a clone of a server is another one with the same parameters. None of them can be serialized.
+Several clients can use the same server, for example to give each document root its own `Client`. PHP then keeps the sessions of all of them in the same place, as a pool of PHP-FPM always does. A clone of a `Client` uses the same server too, a clone of a server is another one with the same parameters. None of them can be serialized.
 
 ### Static Files
 
@@ -493,7 +536,7 @@ The hooks of Requests work, except the ones of its own transports: from `curl.*`
 
 ## Limitations
 
-Running PHP for each request, with its built-in server, comes with some limitations:
+Running PHP for each request, with its built-in server, comes with some limitations. Some of them don't exist with [`PhpCgiServer`](#choosing-the-server) and [`PhpFpmServer`](#using-a-running-php-fpm):
 
 ### Not Supported
 
@@ -503,8 +546,8 @@ Running PHP for each request, with its built-in server, comes with some limitati
 | HTTP/2, HTTP/3, WebSockets | The built-in server of PHP doesn't have them |
 | Real SSL/TLS | No actual HTTPS handshake (URLs are parsed, not connected) |
 | Output streaming, Server-Sent Events | You get the response once the script is over. With Guzzle, `sink`, `on_headers` and `progress` get it while the script runs |
-| `fastcgi_finish_request()` | FPM-specific function |
-| APCu user cache, OPcache | Each request starts a new PHP process, unless you [keep them](#keeping-the-processes) |
+| `fastcgi_finish_request()` | FPM-specific function, it works with [`PhpFpmServer`](#using-a-running-php-fpm) only |
+| APCu user cache, OPcache | Each request starts a new PHP process, unless you [keep them](#keeping-the-processes) or [use PHP-FPM](#using-a-running-php-fpm) |
 
 ### Behavioral Differences
 
@@ -521,7 +564,7 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **Responses of Symfony HttpClient**: `stream()` gives nothing before the end of the script, and the whole body is kept in memory, even with `'buffer' => false`. If the script fails after its headers, you get the exception but not the status. A response that is destroyed without being read waits for the end of the script, not only for its headers. The ones you still have when your process ends are waited for too. Call `cancel()` to stop PHP.
 - **Large responses of Symfony HttpClient**: PHP gives up a large response that nobody reads for ten seconds, and the response throws a `TransportExceptionInterface`. Reading any response of the client is enough to receive the others.
 - **Fatal errors**: A script that ends with a fatal error returns a `500`, as in production, unless it had already set another status or sent its headers. With `display_errors` on, the status stays `200`, as with any web server.
-- **End of your process**: PHP ends with it, even when a `kill -9` ends it. Only temporary files are left then. A script that is given up, after a timeout or a `cancel()`, is killed at once too: its shutdown functions don't run. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends. On Windows, or without a `/bin/sh`, a process that is killed can leave PHP running.
+- **End of your process**: Except with `PhpFpmServer`, PHP ends with it, even when a `kill -9` ends it. Only temporary files are left then. A script that is given up, after a timeout or a `cancel()`, is killed at once too: its shutdown functions don't run. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends. On Windows, or without a `/bin/sh`, a process that is killed can leave PHP running.
 - **SAPI**: `PHP_SAPI` is `cli-server`. Some front controllers return `false` in this case to let the server send a static file: the response is then a `404` that tells to enable [static files](#static-files).
 - **Response headers**: They are the ones of PHP, `X-Powered-By` included when `expose_php` is on, and with the default type spelled `Content-type`. A repeated header is not joined into one, a `204` and a `304` keep their `Content-type`, and a `Status:` header doesn't change the status.
 - **Request headers**: `getallheaders()` keeps the case you give to the names, and a name with a `_` or a `.` reaches the script. `SERVER_NAME` and `SERVER_PORT` come from the URL, even with another `Host` header.
@@ -530,7 +573,7 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **Large responses**: PHP gives up a large response that nobody reads for ten seconds. It only concerns the [adapters](#framework-adapters), when your process is busy with something else.
 - **Network**: PHP must be able to listen on `127.0.0.1`, which some containers and sandboxes forbid.
 - **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file. A directory is not resolved to its `index.html`.
-- **Performance**: Starting PHP for each request takes time, unless you [keep the processes](#keeping-the-processes), but there is no DNS resolution, TLS handshake or network latency.
+- **Performance**: Starting PHP for each request takes time, unless you [keep the processes](#keeping-the-processes) or [use PHP-FPM](#using-a-running-php-fpm), but there is no DNS resolution, TLS handshake or network latency.
 
 ## License
 

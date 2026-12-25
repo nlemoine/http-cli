@@ -23,7 +23,7 @@ use Symfony\Component\Process\Process;
 /**
  * What a script sees and sends is compared with a web server in the two conformance tests.
  */
-final class PhpCgiServerTest extends AbstractServerContractTestCase
+final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
 {
     protected const string PHP_SAPI = 'cgi-fcgi';
 

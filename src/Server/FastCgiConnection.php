@@ -11,8 +11,8 @@ use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 
 /**
- * A request to php-cgi, in FastCGI: records of eight bytes, which hold the type and the size of a content, then the
- * content.
+ * A request to php-cgi or PHP-FPM, in FastCGI: records of eight bytes, which hold the type and the size of a content,
+ * then the content.
  *
  * @see https://fastcgi-archives.github.io/FastCGI_Specification.html
  *
@@ -20,6 +20,11 @@ use n5s\HttpCli\Request\TransferOptions;
  */
 final class FastCgiConnection extends Connection
 {
+    /**
+     * Bytes that the system takes for the path of a Unix socket, without the NUL byte. PHP cuts a longer one.
+     */
+    public const int MAX_SOCKET_PATH_LENGTH = PHP_OS_FAMILY === 'Linux' ? 107 : 103;
+
     private const int VERSION = 1;
 
     private const int BEGIN_REQUEST = 1;
@@ -124,9 +129,10 @@ final class FastCgiConnection extends Connection
      * It does nothing when PHP doesn't listen yet, the file of the socket exists before, or when it no longer does.
      *
      * @param string $address As for stream_socket_client()
+     * @param bool $mustListen Whether this is an error too, because nothing is starting
      * @throws ConnectException
      */
-    public function open(string $address): void
+    public function open(string $address, bool $mustListen = false): void
     {
         // To silence the warning is not enough: the handler of an application gets it too, at each attempt
         set_error_handler(static fn (): bool => true);
@@ -140,7 +146,7 @@ final class FastCgiConnection extends Connection
                 $this->disconnect();
             }
         } catch (ConnectException $e) {
-            if (! in_array($e->getCode(), self::NOT_LISTENING_ERRORS, true)) {
+            if ($mustListen || ! in_array($e->getCode(), self::NOT_LISTENING_ERRORS, true)) {
                 throw $e;
             }
         } finally {
@@ -166,6 +172,19 @@ final class FastCgiConnection extends Connection
         // To close the socket is not enough: a process started meanwhile has a copy of it. Silenced: PHP may have closed it.
         // Not STREAM_SHUT_RDWR, which does nothing on macOS.
         @stream_socket_shutdown($socket, STREAM_SHUT_WR);
+    }
+
+    /**
+     * End both sides of the connection, so that PHP doesn't wait for the programs that have a copy of the socket.
+     */
+    public function shutdown(): void
+    {
+        $socket = $this->getSocket();
+
+        if ($socket !== null) {
+            // On macOS, it returns false when our side has ended already, and ends the other one all the same
+            @stream_socket_shutdown($socket, STREAM_SHUT_RDWR);
+        }
     }
 
     public function isStarted(): bool

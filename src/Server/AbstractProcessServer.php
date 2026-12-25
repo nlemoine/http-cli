@@ -89,6 +89,14 @@ abstract class AbstractProcessServer extends AbstractServer
     }
 
     /**
+     * @internal
+     */
+    public function supportsSession(): bool
+    {
+        return true;
+    }
+
+    /**
      * Open the connection if PHP listens. It is called until it does, or until the process ends.
      *
      * @param TConnection $connection

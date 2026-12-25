@@ -70,7 +70,7 @@ final readonly class Client
     /**
      * Send the request that the options describe, and wait for the whole response.
      *
-     * Unlike send(), it always gives a session to the script: the one of the options, empty by default.
+     * Unlike send(), it gives a session to the script when the options have none: an empty one, unless the server can't.
      *
      * @throws InvalidArgumentException When PHP would refuse the request
      * @throws TransportException When PHP can't be started, takes too long or gives no valid response
@@ -82,7 +82,7 @@ final readonly class Client
 
         return $this->send(RequestFactory::fromOptions($method, $url, $options), new TransferOptions(
             timeout: $options->timeout ?? TransferOptions::DEFAULT_TIMEOUT,
-            session: $options->session,
+            session: $options->session ?? ($this->server->supportsSession() ? [] : null),
         ));
     }
 
@@ -108,12 +108,17 @@ final readonly class Client
      *
      * @internal
      *
-     * @throws InvalidArgumentException When PHP would refuse the request
+     * @throws InvalidArgumentException When PHP would refuse the request, or when the server can't give a session
      * @throws TransportException When PHP can't be started. Some systems only tell it later, with the response.
      * @throws RuntimeException When the document root doesn't exist
      */
     public function start(Request $request, TransferOptions $options = new TransferOptions()): PendingResponse
     {
+        // Whatever the URL gives: a missing script has no session to change, but its response would have one
+        if ($options->session !== null && ! $this->server->supportsSession()) {
+            throw new InvalidArgumentException(sprintf('%s can not give a session to the script, PHP keeps its own ones there: send the cookie of the session, or use another server.', $this->server::class));
+        }
+
         $path = Url::parse($request->url)->path;
         $resolver = new ScriptResolver($this->documentRoot, $this->file);
 
