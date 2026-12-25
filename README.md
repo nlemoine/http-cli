@@ -54,7 +54,7 @@ When you make a request, the library:
 3. Sends the request to it: PHP fills the superglobals, parses the forms and the uploads, and runs your script as it does behind a web server
 4. Reads the response, stops PHP and gives you a `Response` object
 
-Another program of the machine that connects to this port gets a `403`. `php-cgi` can replace the built-in server, without any port, and so can a PHP-FPM that already runs: see [Choosing the Server](#choosing-the-server).
+Another program of the machine that connects to this port gets a `403`. `php-cgi` can replace the built-in server, without any port, and so can a PHP-FPM that already runs: see [Choosing the Server](#choosing-the-server). You can also give an [order of preference](#order-of-preference).
 
 ## Framework Adapters
 
@@ -368,6 +368,46 @@ What differs from the other servers:
 The pool can be on another machine if it has the same files under the same path. The requests are not encrypted, and PHP-FPM runs what anybody who can connect asks: only do it on a network you trust.
 
 PHP-FPM doesn't exist on Windows. The address of another FastCGI server may work there, but it is not tested.
+
+### Order of Preference
+
+When the same code runs on several machines, `ChainServer` takes the first server that is available, as a browser takes the first image format it knows:
+
+```php
+use n5s\HttpCli\Client;
+use n5s\HttpCli\Server\BuiltInServer;
+use n5s\HttpCli\Server\ChainServer;
+use n5s\HttpCli\Server\PhpCgiServer;
+use n5s\HttpCli\Server\PhpFpmServer;
+
+$client = new Client('/var/www/public', server: new ChainServer([
+    new PhpFpmServer('/run/php/php8.4-fpm.sock'),
+    new PhpCgiServer(maxRequests: 500),
+    new BuiltInServer(),
+]));
+```
+
+Put `BuiltInServer` last: it is available nearly everywhere, so the servers after it are never used. On a host that disables `proc_open()`, only `PhpFpmServer` works.
+
+It chooses at the first request, then all the requests go to the same server, for all the clients that share it. When this server stops, the requests throw a `ConnectException`: no other server gets them, because a script could run twice. When no server is available, the exception has the reason of each one, and the next request looks again.
+
+`isAvailable()` tells the same for any server, for example to know whether `php-cgi` is installed:
+
+```php
+(new PhpCgiServer())->isAvailable(); // true or false
+```
+
+It runs no script. PHP-FPM counts it as a connection, and a pool with `pm = ondemand` can start a worker for it.
+
+| Server | It is available when |
+|---|---|
+| `PhpFpmServer` | PHP-FPM listens at this address, even when all its workers are busy: the request then waits for one, as it does without `ChainServer`. A program that says nothing for a second is taken for a busy PHP-FPM, any other one is not |
+| `PhpCgiServer` | `proc_open()` and the other functions it needs are enabled, `php-cgi` and `/bin/sh` are found, the temporary directory can be written and its path is not too long for a socket. Never on Windows |
+| `BuiltInServer` | `proc_open()` and the other functions it needs are enabled, `php` is found, and the temporary directory can be written |
+
+So it can't tell that a request will work. A pool can answer without seeing your document root, in another container for example: the response is then a `404`. And what the `open_basedir` setting hides is not found, even if PHP could run it.
+
+The servers don't give exactly the same responses, because their `php.ini`, their user and their sessions can be different: read what is said of each one above. With the list of the example, a cron job of `root` runs the script as the user of the pool. When PHP-FPM is stopped, or when too many requests wait for it already, it runs the script as `root`, and all the next ones too. If the user of the script matters, use `PhpFpmServer` alone. Don't use `ChainServer` in a test suite, which would depend on the machine. And leave `PhpFpmServer` out of the list if you use `session()`.
 
 ### Requests at the Same Time
 
