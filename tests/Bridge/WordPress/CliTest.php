@@ -686,7 +686,7 @@ class CliTest extends AbstractHttpCliTestCase
         $this->expectExceptionMessage('does not exist');
 
         Requests::get('http://localhost/', [], [
-            'transport' => Cli::create($this->tempDir . '/missing'),
+            'transport' => new Cli(new Client($this->tempDir . '/missing')),
         ]);
     }
 
@@ -1178,11 +1178,9 @@ class CliTest extends AbstractHttpCliTestCase
         $this->createTestFile('page', '<?php echo "given";');
         Cli::setDefaultClient(new Client($this->testDocumentRoot));
 
-        foreach ([$this->createTransport('page.php'), Cli::create($this->testDocumentRoot, 'page.php'), Cli::createFromClient(new Client($this->testDocumentRoot, 'page.php'))] as $transport) {
-            $this->assertSame('given', Requests::get('http://localhost/', [], [
-                'transport' => $transport,
-            ])->body);
-        }
+        $this->assertSame('given', Requests::get('http://localhost/', [], [
+            'transport' => new Cli(new Client($this->testDocumentRoot, 'page.php')),
+        ])->body);
     }
 
     /**

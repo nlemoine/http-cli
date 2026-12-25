@@ -496,31 +496,6 @@ class CliClientTest extends AbstractHttpCliTestCase
         $this->assertInstanceOf(CliClient::class, $newClient);
     }
 
-    // Factory Methods Tests
-    public function testCreateFactory(): void
-    {
-        $this->createTestFile('index', '<?php echo "Factory Test";');
-
-        $client = CliClient::create($this->testDocumentRoot);
-        $response = $client->request('GET', 'http://localhost/');
-
-        $this->assertEquals('Factory Test', $response->getContent());
-    }
-
-    public function testCreateFromClient(): void
-    {
-        $this->createTestFile('test', '<?php echo "From Client";');
-
-        $httpCliClient = new Client($this->testDocumentRoot, 'test.php');
-        $client = CliClient::createFromClient($httpCliClient, [
-            'user_data' => 'default',
-        ]);
-        $response = $client->request('GET', 'http://localhost/test.php');
-
-        $this->assertEquals('From Client', $response->getContent());
-        $this->assertSame('default', $response->getInfo('user_data'));
-    }
-
     public function testToStreamThrowsOnAnErrorUnlessAskedNotTo(): void
     {
         $this->createTestFile('index', '<?php http_response_code(404); echo "not found";');
@@ -801,7 +776,7 @@ class CliClientTest extends AbstractHttpCliTestCase
     {
         $this->expectException(InvalidArgumentException::class);
 
-        CliClient::create($this->testDocumentRoot, [
+        new CliClient(new Client($this->testDocumentRoot), [
             'nope' => 1,
         ]);
     }
@@ -1080,7 +1055,7 @@ class CliClientTest extends AbstractHttpCliTestCase
     public function testWithOptionsKeepsTheOtherDefaultOptions(): void
     {
         $this->createTestFile('index', '<?php echo $_SERVER["HTTP_HOST"], $_SERVER["REQUEST_URI"], " ", $_SERVER["HTTP_X_NAME"];');
-        $client = CliClient::create($this->testDocumentRoot, [
+        $client = new CliClient(new Client($this->testDocumentRoot), [
             'base_uri' => 'http://example.com/a/',
             'headers' => [
                 'X-Name' => 'one',

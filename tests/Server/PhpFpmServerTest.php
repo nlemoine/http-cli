@@ -512,7 +512,7 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
     {
         $this->createTestFile('index', '');
         file_put_contents($this->testDocumentRoot . '/style.css', 'a {}');
-        $client = new Client($this->testDocumentRoot, file: null, staticFiles: new StaticFiles(), server: new PhpFpmServer('/nowhere'));
+        $client = new Client($this->testDocumentRoot, frontController: null, staticFiles: new StaticFiles(), server: new PhpFpmServer('/nowhere'));
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('The server can not give a session to the script, PHP-FPM keeps its own ones');

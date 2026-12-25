@@ -294,7 +294,7 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         }
         symlink($this->tempDir . '/releases/1', $this->tempDir . '/current');
 
-        $client = new Client($this->tempDir . '/current/public', file: null, staticFiles: new StaticFiles());
+        $client = new Client($this->tempDir . '/current/public', frontController: null, staticFiles: new StaticFiles());
 
         $this->assertSame('release 1', $client->request('GET', 'http://localhost/app.css')->getContent());
 
@@ -319,7 +319,7 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
 
     public function testStaticFileIsServedWithoutAFrontController(): void
     {
-        $client = new Client($this->testDocumentRoot, file: null, staticFiles: new StaticFiles());
+        $client = new Client($this->testDocumentRoot, frontController: null, staticFiles: new StaticFiles());
 
         $response = $client->request('GET', 'http://localhost/assets/app.css');
 
@@ -328,7 +328,7 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
 
     public function testMissingStaticFileWithoutAFrontControllerReturns404(): void
     {
-        $client = new Client($this->testDocumentRoot, file: null, staticFiles: new StaticFiles());
+        $client = new Client($this->testDocumentRoot, frontController: null, staticFiles: new StaticFiles());
 
         $this->assertSame(404, $client->request('GET', 'http://localhost/assets/missing.css')->getStatusCode());
     }

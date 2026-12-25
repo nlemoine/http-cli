@@ -962,7 +962,7 @@ final class CliClientStreamTest extends AbstractHttpCliTestCase
     private function runCaller(string $code): Process
     {
         $process = new Process([PHP_BINARY, '-d', 'display_errors=1', '-r', sprintf(
-            'require %s; $client = n5s\HttpCli\Bridge\Symfony\CliClient::create($argv[1]); $send = static fn (string $url = "http://localhost/"): object => $client->request("POST", $url); %s',
+            'require %s; $client = new n5s\HttpCli\Bridge\Symfony\CliClient(new n5s\HttpCli\Client($argv[1])); $send = static fn (string $url = "http://localhost/"): object => $client->request("POST", $url); %s',
             var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true),
             $code
         ), $this->testDocumentRoot], $this->tempDir);

@@ -36,7 +36,7 @@ PHP must be able to listen on `127.0.0.1`. Where it can't, two other servers nee
 
 ## Client
 
-The constructor has changed. `globalsHandler` is removed, and `phpExecutable` is now a parameter of the server:
+The constructor has changed. `file` is now `frontController`, `globalsHandler` is removed, and `phpExecutable` is a parameter of the server:
 
 ```php
 // 1.x
@@ -82,7 +82,7 @@ PHP fills them from the request. Instead of a `GlobalsHandler`:
 - `$_ENV` has the whole environment of the process when `variables_order` contains `E`. It was always empty without a handler.
 - `SERVER_PORT` is a string. `PATH_INFO` doesn't exist when the URL has none.
 - `REQUEST_URI` and `QUERY_STRING` have the URL as you wrote it.
-- `filter_input()` reads the request.
+- `filter_input()` reads the request, but `INPUT_SERVER` only has `QUERY_STRING` and the headers with the built-in server: use `$_SERVER`.
 - `HTTP_USER_AGENT`, `HTTP_ACCEPT`, `HTTP_ACCEPT_LANGUAGE` and `HTTP_ACCEPT_CHARSET` don't exist when you don't give these headers. They had the default values of Symfony.
 
 ## Sessions
@@ -113,6 +113,7 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 ## Request options
 
 - `maxRedirects()`, `extra()`, `extras()` and `RequestOptions::toArray()` are removed. The client never followed a redirect. The constructor of `RequestOptions` has lost `maxRedirects` and `extras` too: the parameters after them have another position, so give them by name.
+- `RequestOptions::empty()` is removed: use `new RequestOptions()`.
 - `basicAuth` and `bearerToken` can't be given together to the constructor of `RequestOptions`. The second one was ignored.
 - `timeout(0)` means no limit. It was refused.
 - The `session` property of `RequestOptions` is `null` when you don't call `session()`. It was an empty array. The script still gets an empty session.
@@ -136,11 +137,11 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 
 ## Which script runs
 
-- `/a.php/b` runs `a.php`, with `/b` in `PATH_INFO`. It ran `file`.
-- The path is decoded: `/%61dmin/` runs `admin/index.php`. It ran `file`.
-- A path above the document root, or a directory whose `index.php` is a link that leaves it, gives a `404`. It ran `file`.
+- `/a.php/b` runs `a.php`, with `/b` in `PATH_INFO`. It ran the front controller.
+- The path is decoded: `/%61dmin/` runs `admin/index.php`. It ran the front controller.
+- A path above the document root, or a directory whose `index.php` is a link that leaves it, gives a `404`. It ran the front controller.
 - A script that can't be read gives a `403`. It was a `500`.
-- With `file: null`, `/` runs `index.php`, and a path that names nothing gives a `404`. It threw a `RuntimeException`.
+- With `frontController: null` (`file: null` in 1.x), `/` runs `index.php`, and a path that names nothing gives a `404`. It threw a `RuntimeException`.
 
 ## Guzzle
 
@@ -157,7 +158,7 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 
 ## Symfony HttpClient
 
-`CliClient` keeps its constructor, `create()`, `createFromClient()` and `withOptions()`. It now does what the clients of Symfony do. `CliResponse`, `CliChunk` and `SymfonyToRequestOptionsAdapter` are removed: use `Symfony\Contracts\HttpClient\ResponseInterface` and `ChunkInterface` instead.
+`CliClient` now does what the clients of Symfony do. It keeps its constructor and `withOptions()`. `create()` and `createFromClient()` are removed: use `new CliClient(new Client('/path/to/your/app'), $options)`. `CliResponse`, `CliChunk` and `SymfonyToRequestOptionsAdapter` are removed: use `Symfony\Contracts\HttpClient\ResponseInterface` and `ChunkInterface` instead.
 
 - `request()` doesn't wait for the script any more, and several requests run at the same time. An error of the script or of the client is thrown when the response is read, no longer by `request()`. The invalid options still are.
 - An unread response waits for the script when it is destroyed or when your process ends. A destroyed one also throws an exception for a `3xx`, a `4xx`, a `5xx` or an error. Call `getStatusCode()` or `cancel()` when you don't need the content.
@@ -169,6 +170,8 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 - The sessions are the ones of PHP: they last from one request of the client to the next one if you send the session cookie back, and `session.use_strict_mode` applies.
 
 ## WordPress Requests
+
+`Cli` is now `final`. `create()` and `createFromClient()` are removed: use `new Cli(new Client('/path/to/your/app'))`.
 
 What the script gets is now what the cURL transport of Requests sends:
 

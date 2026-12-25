@@ -12,6 +12,8 @@ use SessionUpdateTimestampHandlerInterface;
  * Stores the session of one request: it starts with the array of the client, and the client gets the result.
  *
  * Only the storage is here. PHP does the rest itself: the name and the ID of the session, its cookie, its cache headers.
+ *
+ * @internal
  */
 final class ArraySessionHandler implements SessionHandlerInterface, SessionIdInterface, SessionUpdateTimestampHandlerInterface
 {

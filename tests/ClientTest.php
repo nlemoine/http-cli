@@ -193,7 +193,7 @@ class ClientTest extends AbstractHttpCliTestCase
             '["get" => $_GET, "count" => count($_GET), "keys" => array_keys($_GET)]'
         );
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $url = 'http://localhost/get_test.php' . ($queryString ? '?' . $queryString : '');
         $response = $client->request(method: 'GET', url: $url);
 
@@ -265,7 +265,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('get_array_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $response = $client->request(
             method: 'GET',
             url: "http://localhost/get_array_test.php?{$queryString}"
@@ -335,7 +335,7 @@ class ClientTest extends AbstractHttpCliTestCase
     ): void {
         $testFile = $this->createGlobalEchoFile('headers_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->headers($headers)
             ->build();
@@ -425,7 +425,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('headers_case_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->headers([
                 $headerName => 'TestValue',
@@ -475,7 +475,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo json_encode(array_filter($_SERVER, fn($key) => str_starts_with($key, "HTTP_"), ARRAY_FILTER_USE_KEY));
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $response = $client->request(method: 'GET', url: 'http://localhost/headers_none_test.php');
 
         $this->assertEquals(200, $response->getStatusCode());
@@ -494,7 +494,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ],
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->headers([
                 'User-Agent' => 'CombinedTest/1.0',
@@ -526,7 +526,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "get" => $_GET,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $response = $client->request(
             method: 'GET',
             url: 'http://localhost/query_string_test.php?foo=bar&baz=qux'
@@ -549,7 +549,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('query_single_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query([
                 'key' => 'value',
@@ -574,7 +574,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('query_multiple_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query([
                 'name' => 'John',
@@ -605,7 +605,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('query_param_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->queryParam('foo', 'bar')
             ->queryParam('baz', 'qux')
@@ -633,7 +633,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "get" => $_GET,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query([
                 'baz' => 'qux',
@@ -666,7 +666,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('query_override_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query([
                 'foo' => 'overridden',
@@ -694,7 +694,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('query_array_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query($queryParams)
             ->build();
@@ -777,7 +777,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('query_special_test', '_GET');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query($queryParams)
             ->build();
@@ -858,7 +858,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "keys" => array_keys($_GET)
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query([
                 'foo' => '',
@@ -894,7 +894,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "get" => $_GET,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->query([
                 'name' => 'John',
@@ -935,7 +935,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "content_type" => $_SERVER["CONTENT_TYPE"] ?? null,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->formParams($postData)
             ->build();
@@ -996,7 +996,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('post_formparams_test', '_POST');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->formParams([
                 'username' => 'testuser',
@@ -1033,7 +1033,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->json($jsonData)
             ->build();
@@ -1121,7 +1121,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->body($rawData)
             ->build();
@@ -1145,7 +1145,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('post_arrays_test', '_POST');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->formParams($postData)
             ->build();
@@ -1236,7 +1236,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('post_special_test', '_POST');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->formParams($postData)
             ->build();
@@ -1328,7 +1328,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "request" => $_REQUEST,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile, server: new BuiltInServer(phpOptions: ['-d', 'request_order=GP']));
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile, server: new BuiltInServer(phpOptions: ['-d', 'request_order=GP']));
         $options = RequestOptions::create()
             ->query([
                 'get_param' => 'get_value',
@@ -1372,7 +1372,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "request" => $_REQUEST,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile, server: new BuiltInServer(phpOptions: ['-d', 'request_order=GP']));
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile, server: new BuiltInServer(phpOptions: ['-d', 'request_order=GP']));
         $options = RequestOptions::create()
             ->query([
                 'key' => 'from_get',
@@ -1408,7 +1408,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->json([
                 'key' => 'value',
@@ -1438,7 +1438,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "method" => $_SERVER["REQUEST_METHOD"],
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $response = $client->request(
             method: 'POST',
@@ -1579,7 +1579,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "server" => array_filter($_SERVER, fn($k) => str_starts_with($k, "HTTP_"), ARRAY_FILTER_USE_KEY)
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->basicAuth('testuser', 'testpass123')
             ->build();
@@ -1604,7 +1604,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('basic_auth_special_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         // Password with special characters
         $username = 'user@example.com';
@@ -1632,7 +1632,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('basic_auth_override_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $manualToken = 'Bearer manual-token-12345';
 
@@ -1666,7 +1666,7 @@ class ClientTest extends AbstractHttpCliTestCase
     ): void {
         $testFile = $this->createGlobalEchoFile('basic_auth_various_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->basicAuth($username, $password)
             ->build();
@@ -1722,7 +1722,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('bearer_token_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $token = 'my-secret-token-12345';
 
         $options = RequestOptions::create()
@@ -1746,7 +1746,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('bearer_jwt_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         // Simulated JWT token
         $jwtToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
@@ -1771,7 +1771,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('bearer_override_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $manualAuth = 'Basic ' . base64_encode('user:pass');
 
@@ -1799,7 +1799,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('bearer_formats_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->bearerToken($token)
             ->build();
@@ -1838,7 +1838,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('user_agent_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $userAgent = 'MyCustomClient/1.0';
 
         $options = RequestOptions::create()
@@ -1862,7 +1862,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('user_agent_override_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $manualUserAgent = 'ManualAgent/2.0';
 
@@ -1890,7 +1890,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('user_agent_formats_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->userAgent($userAgent)
             ->build();
@@ -1936,7 +1936,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('combined_auth_ua_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         // Note: basicAuth and bearerToken are mutually exclusive in the builder
         // Let's test bearerToken + userAgent together
@@ -1966,7 +1966,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('basicauth_ua_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $username = 'testuser';
         $password = 'testpass';
@@ -1996,7 +1996,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('ua_with_headers_test', '_SERVER');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->userAgent('TestAgent/1.0')
@@ -2029,7 +2029,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->bearerToken('post-test-token')
@@ -2064,7 +2064,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_single_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([
                 'session_id' => 'abc123',
@@ -2088,7 +2088,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_multiple_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([
                 'session_id' => 'abc123',
@@ -2124,7 +2124,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_special_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([
                 $cookieName => $cookieValue,
@@ -2182,7 +2182,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([
                 'session' => 'xyz789',
@@ -2218,7 +2218,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([
                 'auth_token' => 'token123',
@@ -2256,7 +2256,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "count" => count($_COOKIE),
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([])
             ->build();
@@ -2279,7 +2279,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_builder_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookie('first', 'value1')
             ->cookie('second', 'value2')
@@ -2309,7 +2309,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_chaining_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookie('session_id', 'sess123')
             ->header('X-Test', 'TestValue')
@@ -2340,7 +2340,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies([
                 'session' => 'session123',
@@ -2371,7 +2371,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_types_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookies($cookies)
             ->build();
@@ -2443,7 +2443,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createGlobalEchoFile('cookie_overwrite_test', '_COOKIE');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
         $options = RequestOptions::create()
             ->cookie('key', 'original')
             ->cookie('key', 'updated')
@@ -2469,7 +2469,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "count" => count($_COOKIE),
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $response = $client->request(
             method: 'GET',
@@ -2490,7 +2490,7 @@ class ClientTest extends AbstractHttpCliTestCase
     {
         $testFile = $this->createTestFile('session_types_test', '<?php session_start(); echo json_encode($_SESSION);');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $sessionData = [
             'string_value' => 'test string',
@@ -2553,7 +2553,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "post" => $_POST,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->session([
@@ -2603,7 +2603,7 @@ class ClientTest extends AbstractHttpCliTestCase
             "session" => session_start() ? $_SESSION : null,
         ]');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->session([])
@@ -2640,7 +2640,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $sessionData = [
             'authenticated' => true,
@@ -2694,7 +2694,7 @@ class ClientTest extends AbstractHttpCliTestCase
             ]);
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->session([
@@ -2743,7 +2743,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Session modified";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $response = $client->request(
             method: 'GET',
@@ -2779,7 +2779,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Step updated";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $initialSession = [
             'user_id' => 42,
@@ -2826,7 +2826,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Added to cart";
         ?>');
 
-        $client1 = new Client(documentRoot: $this->testDocumentRoot, file: $addToCartFile);
+        $client1 = new Client(documentRoot: $this->testDocumentRoot, frontController: $addToCartFile);
 
         $response1 = $client1->request(
             method: 'GET',
@@ -2840,7 +2840,7 @@ class ClientTest extends AbstractHttpCliTestCase
         $this->assertEquals('Product A', $session1['cart'][0]['name']);
 
         // Request 2: Add another item using session from request 1
-        $client2 = new Client(documentRoot: $this->testDocumentRoot, file: $addToCartFile);
+        $client2 = new Client(documentRoot: $this->testDocumentRoot, frontController: $addToCartFile);
 
         $response2 = $client2->request(
             method: 'GET',
@@ -2860,7 +2860,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo json_encode($_SESSION);
         ?>');
 
-        $client3 = new Client(documentRoot: $this->testDocumentRoot, file: $viewCartFile);
+        $client3 = new Client(documentRoot: $this->testDocumentRoot, frontController: $viewCartFile);
 
         $response3 = $client3->request(
             method: 'GET',
@@ -2886,7 +2886,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Session cleared";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->session([
@@ -2925,7 +2925,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Key removed";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $options = RequestOptions::create()
             ->session([
@@ -2961,7 +2961,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Modified without session_start";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $response = $client->request(
             method: 'GET',
@@ -2984,7 +2984,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "No session modifications";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $response = $client->request(
             method: 'GET',
@@ -3016,7 +3016,7 @@ class ClientTest extends AbstractHttpCliTestCase
             echo "Complex data stored";
         ?>');
 
-        $client = new Client(documentRoot: $this->testDocumentRoot, file: $testFile);
+        $client = new Client(documentRoot: $this->testDocumentRoot, frontController: $testFile);
 
         $response = $client->request(
             method: 'GET',

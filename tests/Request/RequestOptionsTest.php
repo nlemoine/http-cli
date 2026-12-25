@@ -20,25 +20,6 @@ class RequestOptionsTest extends TestCase
         $this->assertInstanceOf(RequestOptionsBuilder::class, $builder);
     }
 
-    public function testEmptyReturnsDefaultOptions(): void
-    {
-        $options = RequestOptions::empty();
-
-        $this->assertInstanceOf(RequestOptions::class, $options);
-        $this->assertNull($options->timeout);
-        $this->assertEmpty($options->headers);
-        $this->assertEmpty($options->query);
-        $this->assertNull($options->body);
-        $this->assertNull($options->json);
-        $this->assertEmpty($options->formParams);
-        $this->assertEmpty($options->multipart);
-        $this->assertNull($options->basicAuth);
-        $this->assertNull($options->bearerToken);
-        $this->assertNull($options->userAgent);
-        $this->assertEmpty($options->cookies);
-        $this->assertNull($options->session);
-    }
-
     // Constructor
     public function testConstructorWithAllParameters(): void
     {

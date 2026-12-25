@@ -19,11 +19,11 @@ final readonly class ScriptResolver
     private string $documentRoot;
 
     /**
-     * @param string|null $file The front controller: a path relative to the document root, or an absolute one inside it
+     * @param string|null $frontController A path relative to the document root, or an absolute one inside it
      */
     public function __construct(
         string $documentRoot,
-        private ?string $file,
+        private ?string $frontController,
     ) {
         if ($documentRoot === '') {
             throw new InvalidArgumentException('The document root must not be empty.');
@@ -76,7 +76,7 @@ final readonly class ScriptResolver
         }
 
         // The front controller, whatever its name, is the index of the document root itself
-        if ($isDirectory && ($segments !== [] || $this->file === null)) {
+        if ($isDirectory && ($segments !== [] || $this->frontController === null)) {
             $segments[] = 'index.php';
 
             if (is_file($this->documentRoot . '/' . implode('/', $segments))) {
@@ -88,20 +88,18 @@ final readonly class ScriptResolver
     }
 
     /**
-     * Find the front controller.
-     *
      * @throws ScriptNotFoundException
      * @throws ScriptNotReadableException
      */
-    public function resolveFile(): Script
+    public function resolveFrontController(): Script
     {
-        if ($this->file === null) {
+        if ($this->frontController === null) {
             // A path that names nothing is then a missing file, as for a web server
             throw new ScriptNotFoundException('');
         }
 
         $documentRootRealPath = $this->resolveDocumentRoot();
-        $file = self::normalizeSeparators($this->file);
+        $file = self::normalizeSeparators($this->frontController);
 
         if (str_starts_with($file, '/') || preg_match('#^[A-Za-z]:/#', $file) === 1) {
             $file = $this->relativePath($file, $documentRootRealPath);
@@ -110,7 +108,7 @@ final readonly class ScriptResolver
         $segments = $file === null || str_contains($file, "\0") ? null : PathSegments::normalize($file);
 
         if ($segments === null) {
-            throw new ScriptNotFoundException($this->file);
+            throw new ScriptNotFoundException($this->frontController);
         }
 
         return $this->resolveScript($documentRootRealPath, $segments);

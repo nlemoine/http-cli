@@ -136,7 +136,7 @@ class ClientRequestTest extends AbstractHttpCliTestCase
             "content_type" => $_SERVER["CONTENT_TYPE"] ?? null,
         ]);');
 
-        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/empty-options.php?from=url', RequestOptions::empty());
+        $response = (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/empty-options.php?from=url', new RequestOptions());
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame([

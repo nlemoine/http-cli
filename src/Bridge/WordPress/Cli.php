@@ -35,7 +35,7 @@ use WpOrg\Requests\Utility\InputValidator;
  * - cli.after_request, with &$headers, the response as Requests parses it, and &$info. Both are empty for a request that
  *   doesn't block.
  */
-class Cli implements Transport
+final class Cli implements Transport
 {
     /**
      * The last response, as Requests parses it
@@ -67,19 +67,6 @@ class Cli implements Transport
     public static function setDefaultClient(Client $client): void
     {
         self::$defaultClient = $client;
-    }
-
-    /**
-     * @param string $file The front controller
-     */
-    public static function create(string $documentRoot, string $file = 'index.php'): self
-    {
-        return new self(new Client($documentRoot, $file));
-    }
-
-    public static function createFromClient(Client $httpCliClient): self
-    {
-        return new self($httpCliClient);
     }
 
     /**

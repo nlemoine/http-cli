@@ -140,7 +140,7 @@ final class ClientWorkingDirectoryTest extends AbstractHttpCliTestCase
     {
         $this->createTestFile('admin/index', self::PRINT_DIRECTORY);
 
-        (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/admin/index.php', RequestOptions::empty());
+        (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/admin/index.php', new RequestOptions());
 
         $this->assertSame($this->callerDirectory, getcwd());
     }

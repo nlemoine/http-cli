@@ -71,11 +71,11 @@ Guzzle 7.10+ and 8.x are supported.
 ```php
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
-use n5s\HttpCli\Client as CliClient;
+use n5s\HttpCli\Client as HttpCliClient;
 use n5s\HttpCli\Bridge\Guzzle\CliHandler;
 
-$cliClient = new CliClient('/path/to/your/app');
-$handler = new CliHandler($cliClient);
+$httpCliClient = new HttpCliClient('/path/to/your/app');
+$handler = new CliHandler($httpCliClient);
 
 $client = new Client([
     'handler' => HandlerStack::create($handler),
@@ -113,8 +113,8 @@ composer require symfony/http-client
 use n5s\HttpCli\Bridge\Symfony\CliClient;
 use n5s\HttpCli\Client;
 
-$cliClient = new Client('/path/to/your/app');
-$client = new CliClient($cliClient, ['base_uri' => 'http://localhost']);
+$httpCliClient = new Client('/path/to/your/app');
+$client = new CliClient($httpCliClient, ['base_uri' => 'http://localhost']);
 
 // Use Symfony HttpClient as normal
 $response = $client->request('GET', '/api/users');
@@ -134,18 +134,18 @@ use WpOrg\Requests\Requests;
 use n5s\HttpCli\Bridge\WordPress\Cli;
 use n5s\HttpCli\Client;
 
-$cliClient = new Client('/path/to/your/app');
+$httpCliClient = new Client('/path/to/your/app');
 
 // Use WordPress Requests as normal
 $response = Requests::get('http://localhost/api/users', [], [
-    'transport' => new Cli($cliClient),
+    'transport' => new Cli($httpCliClient),
 ]);
 ```
 
 Requests can also create the transport itself, from the name of the class. Give it the client first:
 
 ```php
-Cli::setDefaultClient($cliClient);
+Cli::setDefaultClient($httpCliClient);
 
 $response = Requests::get('http://localhost/api/users', [], [
     'transport' => Cli::class,
@@ -277,7 +277,7 @@ use n5s\HttpCli\Server\BuiltInServer;
 
 $client = new Client(
     documentRoot: '/path/to/your/app',   // Required: your app's root directory
-    file: 'index.php',                   // Front controller, inside documentRoot (default: index.php)
+    frontController: 'index.php',        // Script of the URLs that name none, inside documentRoot (default: index.php)
     staticFiles: null,                   // StaticFiles to serve the files that aren't PHP scripts
     serverParams: [],                    // Entries of $_SERVER, as strings, null removes one
     server: new BuiltInServer(           // What runs PHP
@@ -482,7 +482,7 @@ Several clients can use the same server, for example to give each document root 
 
 ### Static Files
 
-By default, only PHP scripts are handled: a request for `/assets/app.css` runs `file`, like any path that isn't the one of a PHP script. Pass a `StaticFiles` to serve the files of the document root as a web server does, before the request reaches the front controller:
+By default, only PHP scripts are handled: a request for `/assets/app.css` runs the front controller, like any path that isn't the one of a PHP script. Pass a `StaticFiles` to serve the files of the document root as a web server does, before the request reaches the front controller:
 
 ```php
 use n5s\HttpCli\Client;
@@ -497,7 +497,7 @@ $response = $client->request('GET', '/assets/app.css');
 $response->getHeaders(); // ['Content-Type: text/css; charset=UTF-8', 'Content-Length: 1234', 'Last-Modified: ...']
 ```
 
-The client answers these requests itself, PHP is not started. Only `GET` and `HEAD` requests are concerned. Everything that isn't served (a file that doesn't exist, another method, a file refused by the rules below) goes to `file`, exactly as it does without `StaticFiles`.
+The client answers these requests itself, PHP is not started. Only `GET` and `HEAD` requests are concerned. Everything that isn't served (a file that doesn't exist, another method, a file refused by the rules below) goes to the front controller, exactly as it does without `StaticFiles`.
 
 Not every file of the document root is served:
 
@@ -630,7 +630,7 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **Script resolution**: The path of the URL decides which script runs:
     - `/page.php` runs this file of the document root, and `/page.php/a/b` too, with `/a/b` in `$_SERVER['PATH_INFO']`.
     - `/admin/` runs `admin/index.php` if there is one, even when your front controller has a route for `/admin/`.
-    - Any other path runs `file`, `/` and `/admin` included, unless it is a static file and [static files](#static-files) are enabled. With `file: null`, `/` runs `index.php`, and the other ones give a `404`.
+    - Any other path runs the front controller, `/` and `/admin` included, unless it is a static file and [static files](#static-files) are enabled. With `frontController: null`, `/` runs `index.php`, and the other ones give a `404`.
 
     The path is decoded first: `/%61dmin/` is `/admin/`. The script must be a file inside the document root, symbolic links included. If it is not, or if it doesn't exist, the client returns a `404` without starting PHP. A script that can't be read gives a `403`.
 - **Host**: The host of the URL only fills `$_SERVER`, every request is answered from your document root. When the HTTP client follows a redirect to another site, that site is never contacted, your document root answers instead. Guzzle and WordPress Requests follow redirects, and so do Symfony's `HttpBrowser` and decorators such as `NoPrivateNetworkHttpClient`.

@@ -14,7 +14,8 @@ use n5s\HttpCli\Request\TransferOptions;
 /**
  * Runs a script with PHP as a web server does. Several requests can run at the same time.
  *
- * @internal
+ * It is the type of the server that a client gets, and isAvailable() is for everybody. The other methods are for the client,
+ * and can change in a minor version: choose one of the servers of this library, don't write your own.
  */
 interface ServerInterface
 {
@@ -25,12 +26,18 @@ interface ServerInterface
     public function isAvailable(): bool;
 
     /**
+     * @internal
+     *
      * @throws ConnectException With the reason, when isAvailable() is false
      */
     public function checkAvailability(): void;
 
     /**
      * Whether it can give a session to the script, the one of TransferOptions. There must be none otherwise.
+     *
+     * @internal
+     *
+     * @throws ConnectException When it has to choose a server first, and none is available
      */
     public function supportsSession(): bool;
 
@@ -39,6 +46,8 @@ interface ServerInterface
      *
      * When too many requests have a PHP already, this one waits for its turn, and select() starts PHP for it. What goes
      * wrong then comes with its response.
+     *
+     * @internal
      *
      * @param string $documentRoot Absolute path
      * @param array<string, string|null> $serverParams Entries of $_SERVER, null for one that must not exist
@@ -57,12 +66,16 @@ interface ServerInterface
      * Without a call for more than ten seconds, PHP can give up a response that is too large for the buffers of the system.
      * The request then fails.
      *
+     * @internal
+     *
      * @param float $timeout Seconds to wait at most. It can be less even if nothing happens.
      */
     public function select(float $timeout): void;
 
     /**
      * Give up a request that is not over.
+     *
+     * @internal
      */
     public function stop(Connection $connection): void;
 }
