@@ -9,7 +9,7 @@ use n5s\HttpCli\Client;
 use n5s\HttpCli\Exception\TimeoutException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
-use n5s\HttpCli\Response\PendingResponse;
+use n5s\HttpCli\Server\PendingResponse;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 use Throwable;

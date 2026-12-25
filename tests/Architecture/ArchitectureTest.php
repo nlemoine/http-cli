@@ -17,13 +17,13 @@ final class ArchitectureTest extends TestCase
      * Folders of `src/`, with the other folders and the classes of the root each one can use.
      */
     private const array DEPENDENCIES = [
-        'Bridge' => ['Client', 'Exception', 'Request', 'Response'],
+        'Bridge' => ['Client', 'Exception', 'Request', 'Response', 'Server'],
         'DocumentRoot' => ['Exception'],
         'Exception' => [],
         'Request' => [],
-        'Response' => ['Exception', 'Request', 'Server'],
+        'Response' => [],
         'Runtime' => [],
-        'Server' => ['DocumentRoot', 'Exception', 'Request'],
+        'Server' => ['DocumentRoot', 'Exception', 'Request', 'Response'],
     ];
 
     private const string LIBRARY_IMPORT = '/^use (?:function |const )?(?!n5s\\\\)(\w+\\\\.+);/m';
@@ -73,6 +73,17 @@ final class ArchitectureTest extends TestCase
         $this->assertSame([], self::matchAll('/\b(n5s\\\\HttpCli\b(?!\\\\\w).*)/', $files));
     }
 
+    /**
+     * Nor a part of it, by an alias or a group too.
+     */
+    public function testAnImportNamesOneClass(): void
+    {
+        $imports = self::matchAll('/^use n5s\\\\HttpCli\\\\([\w\\\\]+)/m', self::getSourceFiles());
+
+        $this->assertNotSame([], $imports);
+        $this->assertSame([], array_values(array_filter($imports, static fn (string $name): bool => ! is_file(self::SOURCE_DIRECTORY . str_replace('\\', '/', $name) . '.php'))));
+    }
+
     public function testABridgeDoesNotUseAnother(): void
     {
         foreach (glob(self::SOURCE_DIRECTORY . 'Bridge/*', GLOB_ONLYDIR) ?: [] as $directory) {
@@ -80,6 +91,35 @@ final class ArchitectureTest extends TestCase
 
             $this->assertSame([$bridge], self::matchAll('/\bn5s\\\\HttpCli\\\\Bridge\\\\(\w+)/', self::getSourceFiles('Bridge/' . $bridge)));
         }
+    }
+
+    public function testABridgeOnlyKnowsThePendingResponsesOfTheServers(): void
+    {
+        $this->assertSame(['PendingResponse'], self::matchAll('/\bn5s\\\\HttpCli\\\\Server\\\\([\w\\\\]+)/', self::getSourceFiles('Bridge')));
+    }
+
+    /**
+     * What the servers are made of doesn't know them.
+     */
+    #[DataProvider('providePartsOfTheServers')]
+    public function testAPartOfTheServersDoesNotUseTheRest(string $directory): void
+    {
+        $this->assertSame([$directory], self::matchAll('/\bn5s\\\\HttpCli\\\\Server\\\\(\w+)/', self::getSourceFiles('Server/' . $directory)));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function providePartsOfTheServers(): iterable
+    {
+        foreach (glob(self::SOURCE_DIRECTORY . 'Server/*', GLOB_ONLYDIR) ?: [] as $directory) {
+            yield basename($directory) => [basename($directory)];
+        }
+    }
+
+    public function testTheClientDoesNotUseABridge(): void
+    {
+        $this->assertSame([], self::matchAll('/\bn5s\\\\HttpCli\\\\(Bridge)/', [self::SOURCE_DIRECTORY . 'Client.php']));
     }
 
     public function testAFolderNameSaysWhatItHolds(): void

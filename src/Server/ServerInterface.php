@@ -10,6 +10,7 @@ use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
+use n5s\HttpCli\Server\Connection\Connection;
 
 /**
  * Runs a script with PHP as a web server does. Several requests can run at the same time.

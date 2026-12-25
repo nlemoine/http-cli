@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Response;
+namespace n5s\HttpCli\Server;
 
 use LogicException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\TransferOptions;
-use n5s\HttpCli\Server\Connection;
-use n5s\HttpCli\Server\ServerInterface;
+use n5s\HttpCli\Response\Response;
+use n5s\HttpCli\Server\Connection\Connection;
 use Throwable;
 
 /**

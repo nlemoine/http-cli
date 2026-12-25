@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Server;
+namespace n5s\HttpCli\Server\Process;
 
 use FilesystemIterator;
 use n5s\HttpCli\Exception\TransportException;

@@ -10,6 +10,10 @@ use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
+use n5s\HttpCli\Server\Connection\Connection;
+use n5s\HttpCli\Server\Connection\FastCgiConnection;
+use n5s\HttpCli\Server\Process\ServerProcess;
+use n5s\HttpCli\Server\Process\TemporaryDirectory;
 
 /**
  * Runs the scripts with `php-cgi`, over FastCGI, on a Unix socket that only the current user can open.
@@ -162,7 +166,7 @@ final class PhpCgiServer extends AbstractProcessServer
 
     protected function getErrorOutput(Connection $connection, ServerProcess $process): string
     {
-        return substr($connection->getStderr() . $process->getErrorOutput(), -ServerProcess::MAX_ERROR_OUTPUT_SIZE);
+        return substr($connection->getStderr() . $process->getErrorOutput(), -FastCgiConnection::MAX_STDERR_SIZE);
     }
 
     protected function checkSystem(): void

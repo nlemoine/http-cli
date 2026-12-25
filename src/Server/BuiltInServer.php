@@ -9,6 +9,9 @@ use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
+use n5s\HttpCli\Server\Connection\Connection;
+use n5s\HttpCli\Server\Connection\HttpConnection;
+use n5s\HttpCli\Server\Process\ServerProcess;
 use Symfony\Component\Process\PhpExecutableFinder;
 
 /**

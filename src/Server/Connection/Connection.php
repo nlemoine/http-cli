@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Server;
+namespace n5s\HttpCli\Server\Connection;
 
 use LogicException;
 use n5s\HttpCli\Exception\ConnectException;
@@ -15,7 +15,7 @@ use Throwable;
 /**
  * One request to a PHP server and its response, on a socket that never blocks. A child class knows the protocol.
  *
- * The server moves it, see ServerInterface::select().
+ * The server moves it.
  *
  * @internal
  */

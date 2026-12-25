@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Server;
 
-use n5s\HttpCli\Server\TemporaryDirectory;
+use n5s\HttpCli\Server\Process\TemporaryDirectory;
 use RuntimeException;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;

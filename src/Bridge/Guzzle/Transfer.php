@@ -26,7 +26,7 @@ use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Request\Url;
-use n5s\HttpCli\Response\PendingResponse;
+use n5s\HttpCli\Server\PendingResponse;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;

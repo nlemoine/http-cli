@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Tests\Server;
+namespace n5s\HttpCli\Tests\Server\Process;
 
-use n5s\HttpCli\Server\ServerProcess;
-use n5s\HttpCli\Server\TemporaryDirectory;
+use n5s\HttpCli\Server\Process\ServerProcess;
+use n5s\HttpCli\Server\Process\TemporaryDirectory;
 use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\RequiresOperatingSystemFamily;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -61,7 +61,7 @@ final class ServerProcessTest extends TestCase
             $code = <<<'PHP'
                 require $argv[1];
                 $written = $argv[2] . '/written';
-                $process = new n5s\HttpCli\Server\ServerProcess(['sh', '-c', 'echo written >&2; touch "$0"; exec sleep 20', $written], $argv[2], [], new n5s\HttpCli\Server\TemporaryDirectory($argv[2] . '/process'));
+                $process = new n5s\HttpCli\Server\Process\ServerProcess(['sh', '-c', 'echo written >&2; touch "$0"; exec sleep 20', $written], $argv[2], [], new n5s\HttpCli\Server\Process\TemporaryDirectory($argv[2] . '/process'));
                 $process->start();
                 for ($i = 0; $i < 1000 && ! is_file($written); $i++) {
                     usleep(10_000);
@@ -75,7 +75,7 @@ final class ServerProcessTest extends TestCase
                 echo $process->isRunning() ? 'running ' : 'ended ', $process->getErrorOutput();
                 $process->stop();
                 PHP;
-            $caller = new Process([PHP_BINARY, '-r', $code, dirname(__DIR__, 2) . '/vendor/autoload.php', $directory->path]);
+            $caller = new Process([PHP_BINARY, '-r', $code, dirname(__DIR__, 3) . '/vendor/autoload.php', $directory->path]);
 
             $this->assertSame("running written\n", $caller->mustRun()->getOutput());
         } finally {
@@ -100,7 +100,7 @@ final class ServerProcessTest extends TestCase
             $threads = array_filter(glob('/proc/[0-9]*/task/*'), static fn (string $directory): bool => @fileowner($directory) === posix_getuid());
             $limit = count($threads) + (int) $argv[4];
             posix_setrlimit(POSIX_RLIMIT_NPROC, $limit, $limit);
-            $process = new n5s\HttpCli\Server\ServerProcess(['sh', '-c', 'echo $$ >> "$0"; exec sleep 20', $argv[3]], $argv[2], [], new n5s\HttpCli\Server\TemporaryDirectory($argv[2] . '/process' . $argv[4]), isWatched: true);
+            $process = new n5s\HttpCli\Server\Process\ServerProcess(['sh', '-c', 'echo $$ >> "$0"; exec sleep 20', $argv[3]], $argv[2], [], new n5s\HttpCli\Server\Process\TemporaryDirectory($argv[2] . '/process' . $argv[4]), isWatched: true);
             try {
                 $process->start();
                 for ($end = microtime(true) + 0.3; $process->isRunning() && microtime(true) < $end;) {
@@ -115,7 +115,7 @@ final class ServerProcessTest extends TestCase
         try {
             // One more process each time, until there are enough of them
             for ($i = 0, $output = ''; $i < 100 && $output !== 'running'; $i++) {
-                $output = (new Process([PHP_BINARY, '-r', $code, dirname(__DIR__, 2) . '/vendor/autoload.php', $directory->path, $path, (string) $i]))->mustRun()->getOutput();
+                $output = (new Process([PHP_BINARY, '-r', $code, dirname(__DIR__, 3) . '/vendor/autoload.php', $directory->path, $path, (string) $i]))->mustRun()->getOutput();
             }
 
             usleep(200_000);

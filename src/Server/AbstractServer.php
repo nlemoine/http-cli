@@ -7,6 +7,8 @@ namespace n5s\HttpCli\Server;
 use BadMethodCallException;
 use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
+use n5s\HttpCli\Server\Connection\Connection;
+use n5s\HttpCli\Server\Process\ServerProcess;
 use Throwable;
 
 /**
