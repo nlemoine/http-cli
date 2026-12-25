@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests;
 
 use __PHP_Incomplete_Class;
+use ErrorException;
 use n5s\HttpCli\Client;
+use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\RequestOptions;
+use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Response\Response;
 use n5s\HttpCli\Server\BuiltInServer;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 
 /**
  * The status, the headers and the session of a script, whatever way it ends.
@@ -80,6 +85,47 @@ final class ClientResponseTest extends AbstractHttpCliTestCase
 
         $this->assertSame([201, 'page', []], [$response->getStatusCode(), $response->getContent(), $response->getSession()]);
         $this->assertContains('X-Kept: yes', $response->getHeaders());
+    }
+
+    /**
+     * PHP looks for the class of the enum in the calling process, whose code can then throw anything.
+     */
+    #[TestWith(['autoloader'])]
+    #[TestWith(['error handler'])]
+    public function testAnEnumThatMakesTheCallingProcessThrowEmptiesTheSessionOnly(string $thrower): void
+    {
+        $this->createTestFile('index', '<?php enum RoleOfTheScript { case Admin; } session_start(); $_SESSION["role"] = RoleOfTheScript::Admin; echo "page";');
+        $autoloader = static fn (string $class): never => throw new RuntimeException($class . ' is unknown');
+        $thrower === 'autoloader'
+            ? spl_autoload_register($autoloader)
+            // Without a look at error_reporting(), so for what is silenced too
+            : set_error_handler(static fn (int $level, string $message): never => throw new ErrorException($message, 0, $level));
+
+        try {
+            $response = (new Client($this->testDocumentRoot))->start(new Request('GET', '/'), new TransferOptions(session: []));
+            // With a limit, the request would never end otherwise
+            $isTerminated = $response->wait(30.0);
+        } finally {
+            $thrower === 'autoloader' ? spl_autoload_unregister($autoloader) : restore_error_handler();
+        }
+
+        $this->assertTrue($isTerminated);
+        $this->assertSame(['page', []], [$response->getResponse()->getContent(), $response->getResponse()->getSession()]);
+    }
+
+    public function testASessionThatIsNoLongerThereIsEmpty(): void
+    {
+        $this->createTestFile('index', '<?php session_start(); $_SESSION["a"] = 1; session_write_close(); unlink(ini_get("upload_tmp_dir") . "/session"); echo "page";');
+        // Without a look at error_reporting(), so for what is silenced too
+        set_error_handler(static fn (int $level, string $message): never => throw new ErrorException($message, 0, $level));
+
+        try {
+            $response = (new Client($this->testDocumentRoot))->request('GET', '/');
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame(['page', []], [$response->getContent(), $response->getSession()]);
     }
 
     #[DataProvider('fatalErrorProvider')]

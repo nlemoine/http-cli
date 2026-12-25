@@ -335,10 +335,22 @@ abstract class AbstractServer implements ServerInterface
 
         $connection = $this->requests[$id]['connection'];
         unset($this->requests[$id]);
-        $this->release($connection, $exception);
 
-        if ($this->isShutDown && $this->requests === []) {
-            $this->shutdown();
+        try {
+            $this->release($connection, $exception);
+        } catch (Throwable $e) {
+            // The server has forgotten the request, and its limits: without this, whoever waits for it would never stop
+            $connection->close($connection->getErrorOutput(), exception: $exception ?? $e);
+
+            if ($exception !== null) {
+                // The request has its own one already. This one can come from the caller: the handlers of its signals run
+                // here too.
+                throw $e;
+            }
+        } finally {
+            if ($this->isShutDown && $this->requests === []) {
+                $this->shutdown();
+            }
         }
     }
 }
