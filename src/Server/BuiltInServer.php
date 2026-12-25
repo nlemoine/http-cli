@@ -19,9 +19,9 @@ use Symfony\Component\Process\PhpExecutableFinder;
  * No process is left when the current one ends, even when a signal kills it. The private directory then stays. Without a
  * shell, on Windows for example, PHP can stay too.
  *
- * @extends AbstractServer<HttpConnection>
+ * @extends AbstractProcessServer<HttpConnection>
  */
-final class BuiltInServer extends AbstractServer
+final class BuiltInServer extends AbstractProcessServer
 {
     private const string ADDRESS = '127\.0\.0\.1:\d+';
 
@@ -73,7 +73,7 @@ final class BuiltInServer extends AbstractServer
             'PHP_CLI_SERVER_WORKERS' => false,
         ] + $this->env, $directory, self::hasShell());
 
-        return $this->add($connection, $process, [
+        return $this->addWithProcess($connection, $process, [
             self::CONTEXT_FILE => self::serialize([
                 'secret' => $secret,
                 'script' => $script->realPath,
