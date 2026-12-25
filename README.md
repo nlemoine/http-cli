@@ -308,7 +308,7 @@ No option limits the wait itself. A synchronous request waits for all the ones y
 
 ### PHP Settings
 
-For `php-cgi`, see also [Choosing the Server](#choosing-the-server). The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0` and `display_errors=0`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
+For `php-cgi`, see also [Choosing the Server](#choosing-the-server). The built-in server reads `php-cli-server.ini` if there is one, or `php.ini`, never `php-cli.ini`. The library sets `opcache.enable=0`, `display_errors=0` and `log_errors=1`, and keeps the sessions and the uploads in a private directory, that it removes. `phpOptions` can change these settings again.
 
 Leave `display_errors` off, as in production: PHP answers a fatal error with a `500` only when it doesn't display it. The message is in `getErrorOutput()`, unless your `error_log` setting sends it elsewhere.
 

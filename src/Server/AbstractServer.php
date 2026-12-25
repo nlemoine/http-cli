@@ -276,6 +276,8 @@ abstract class AbstractServer implements ServerInterface
             'opcache.enable' => '0',
             // PHP answers with a 500 to a fatal error only when it doesn't display it
             'display_errors' => '0',
+            // Off without a php.ini: the message of the error would be nowhere
+            'log_errors' => '1',
             'session.save_handler' => 'files',
             // PHP looks for a depth and a mode before the first ones, these are the default values
             'session.save_path' => str_contains($sessionPath, ';') ? '0;600;' . $sessionPath : $sessionPath,
