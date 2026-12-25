@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Tests\Server;
+namespace n5s\HttpCli\Tests\Server\Connection;
 
 use InvalidArgumentException;
 use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
-use n5s\HttpCli\Server\FastCgiConnection;
+use n5s\HttpCli\Server\Connection\FastCgiConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;

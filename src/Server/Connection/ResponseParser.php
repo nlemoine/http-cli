@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Server;
+namespace n5s\HttpCli\Server\Connection;
 
 use n5s\HttpCli\Exception\TransportException;
 

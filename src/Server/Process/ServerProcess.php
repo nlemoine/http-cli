@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Server;
+namespace n5s\HttpCli\Server\Process;
 
 use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\TransportException;
@@ -21,7 +21,7 @@ final class ServerProcess
     /**
      * Bytes kept of what a script writes to the error output: the last ones
      */
-    public const int MAX_ERROR_OUTPUT_SIZE = 1024 * 1024;
+    private const int MAX_ERROR_OUTPUT_SIZE = 1024 * 1024;
 
     /**
      * Where PHP listens, in the directory, when it is not on a port

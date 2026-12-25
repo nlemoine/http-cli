@@ -8,7 +8,7 @@ use n5s\HttpCli\DocumentRoot\Script;
 use n5s\HttpCli\Exception\TransportException;
 use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
-use n5s\HttpCli\Server\Connection;
+use n5s\HttpCli\Server\Connection\Connection;
 use n5s\HttpCli\Server\ServerInterface;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\TestWith;

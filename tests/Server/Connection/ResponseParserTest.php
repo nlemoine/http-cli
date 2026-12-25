@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Tests\Server;
+namespace n5s\HttpCli\Tests\Server\Connection;
 
 use n5s\HttpCli\Exception\TransportException;
-use n5s\HttpCli\Server\ResponseParser;
+use n5s\HttpCli\Server\Connection\ResponseParser;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;

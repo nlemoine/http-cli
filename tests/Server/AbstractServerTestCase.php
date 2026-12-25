@@ -10,7 +10,7 @@ use n5s\HttpCli\Request\Request;
 use n5s\HttpCli\Request\TransferOptions;
 use n5s\HttpCli\Request\Url;
 use n5s\HttpCli\Server\BuiltInServer;
-use n5s\HttpCli\Server\Connection;
+use n5s\HttpCli\Server\Connection\Connection;
 use n5s\HttpCli\Server\PhpCgiServer;
 use n5s\HttpCli\Server\PhpFpmServer;
 use n5s\HttpCli\Server\ServerInterface;

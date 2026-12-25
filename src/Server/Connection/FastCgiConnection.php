@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace n5s\HttpCli\Server;
+namespace n5s\HttpCli\Server\Connection;
 
 use InvalidArgumentException;
 use n5s\HttpCli\Exception\ConnectException;
@@ -24,6 +24,11 @@ final class FastCgiConnection extends Connection
      * Bytes that the system takes for the path of a Unix socket, without the NUL byte. PHP cuts a longer one.
      */
     public const int MAX_SOCKET_PATH_LENGTH = PHP_OS_FAMILY === 'Linux' ? 107 : 103;
+
+    /**
+     * Bytes kept of the error output that comes with the response: the last ones
+     */
+    public const int MAX_STDERR_SIZE = 1024 * 1024;
 
     private const int VERSION = 1;
 
@@ -293,7 +298,7 @@ final class FastCgiConnection extends Connection
 
             match ($header['type']) {
                 self::STDOUT => $content === '' ? null : $this->receive($content),
-                self::STDERR => $this->stderr = substr($this->stderr . $content, -ServerProcess::MAX_ERROR_OUTPUT_SIZE),
+                self::STDERR => $this->stderr = substr($this->stderr . $content, -self::MAX_STDERR_SIZE),
                 self::END_REQUEST => $this->end($content),
             };
         }
