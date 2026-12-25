@@ -8,11 +8,11 @@ I maintain this library in my spare time. I'll always try to deal with reports a
 
 ## Which versions get fixes
 
-Only the latest `1.x` release gets security fixes. Please upgrade to the latest release and check that the problem still happens there before you report it.
+Only the latest `2.x` release gets security fixes. To leave `1.x`, see [UPGRADE-2.0.md](UPGRADE-2.0.md). Please upgrade to the latest release and check that the problem still happens there before you report it.
 
 | Version      | Gets security fixes |
 | ------------ | ------------------- |
-| 1.x (latest) | Yes                 |
+| 2.x (latest) | Yes                 |
 | Older        | No                  |
 
 ## How to report a problem

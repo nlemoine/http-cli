@@ -1,6 +1,6 @@
 {
     "name": "n5s/http-cli",
-    "description": "Serverless HTTP client - make requests to PHP scripts on the command line",
+    "description": "Make HTTP requests to PHP applications without a web server",
     "license": "MIT",
     "type": "library",
     "keywords": [
