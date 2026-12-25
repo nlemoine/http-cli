@@ -619,6 +619,19 @@ final class BuiltInServerTest extends AbstractServerContractTestCase
         $this->assertDirectoryDoesNotExist(dirname($directory));
     }
 
+    /**
+     * As in a container that has none.
+     */
+    #[RequiresPhpExtension('posix')]
+    public function testWorksWithoutAShellToWatchPhp(): void
+    {
+        $this->createTestFile('index', '<?php echo posix_getppid();');
+        $code = '$connection = $server->start(new n5s\HttpCli\Request\Request("GET", "/"), $script, dirname($script->realPath), []); while (! $connection->isClosed()) { $server->select(1.0); } echo getmypid() === (int) $connection->getContent() ? "alone" : "watched";';
+
+        $this->assertSame('watched', $this->runCaller($code)->getOutput());
+        $this->assertSame('alone', $this->runCaller($code, [], ['-d', 'open_basedir=' . implode(PATH_SEPARATOR, [dirname(__DIR__, 2), realpath(sys_get_temp_dir()), '/dev/null'])])->getOutput());
+    }
+
     public function testFailsWithoutATemporaryDirectory(): void
     {
         $this->createTestFile('index', '<?php echo "ok";');

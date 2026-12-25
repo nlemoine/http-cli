@@ -6,6 +6,8 @@ namespace n5s\HttpCli\Tests\Server;
 
 use n5s\HttpCli\Server\ServerProcess;
 use n5s\HttpCli\Server\TemporaryDirectory;
+use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\RequiresOperatingSystemFamily;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
@@ -76,6 +78,54 @@ final class ServerProcessTest extends TestCase
             $caller = new Process([PHP_BINARY, '-r', $code, dirname(__DIR__, 2) . '/vendor/autoload.php', $directory->path]);
 
             $this->assertSame("running written\n", $caller->mustRun()->getOutput());
+        } finally {
+            $directory->remove();
+        }
+    }
+
+    /**
+     * The system can refuse the second process of the shell, and not the first one: nobody would watch it.
+     */
+    #[RequiresOperatingSystemFamily('Linux')]
+    #[RequiresFunction('posix_setrlimit')]
+    public function testNothingIsLeftWhenTheUserHasTooManyProcesses(): void
+    {
+        $directory = new TemporaryDirectory(sys_get_temp_dir() . '/http-cli-test-' . bin2hex(random_bytes(8)));
+        $directory->create();
+        $path = $directory->getPath('ids');
+        touch($path);
+        $code = <<<'PHP'
+            require $argv[1];
+            // It counts the threads. The other programs of the user can start and end some meanwhile.
+            $threads = array_filter(glob('/proc/[0-9]*/task/*'), static fn (string $directory): bool => @fileowner($directory) === posix_getuid());
+            $limit = count($threads) + (int) $argv[4];
+            posix_setrlimit(POSIX_RLIMIT_NPROC, $limit, $limit);
+            $process = new n5s\HttpCli\Server\ServerProcess(['sh', '-c', 'echo $$ >> "$0"; exec sleep 20', $argv[3]], $argv[2], [], new n5s\HttpCli\Server\TemporaryDirectory($argv[2] . '/process' . $argv[4]), isWatched: true);
+            try {
+                $process->start();
+                for ($end = microtime(true) + 0.3; $process->isRunning() && microtime(true) < $end;) {
+                    usleep(1000);
+                }
+            } catch (n5s\HttpCli\Exception\ConnectException) {
+            }
+            echo $process->isStarted() && $process->isRunning() ? 'running' : 'ended';
+            $process->stop();
+            PHP;
+
+        try {
+            // One more process each time, until there are enough of them
+            for ($i = 0, $output = ''; $i < 100 && $output !== 'running'; $i++) {
+                $output = (new Process([PHP_BINARY, '-r', $code, dirname(__DIR__, 2) . '/vendor/autoload.php', $directory->path, $path, (string) $i]))->mustRun()->getOutput();
+            }
+
+            usleep(200_000);
+            $ids = array_map(intval(...), file($path, FILE_IGNORE_NEW_LINES) ?: []);
+            $leftIds = array_filter($ids, static fn (int $id): bool => posix_kill($id, 0));
+            array_map(static fn (int $id): bool => posix_kill($id, 9), $leftIds);
+
+            $this->assertSame('running', $output);
+            $this->assertNotSame([], $ids);
+            $this->assertSame([], $leftIds);
         } finally {
             $directory->remove();
         }

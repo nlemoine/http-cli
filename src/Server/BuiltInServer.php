@@ -16,8 +16,8 @@ use Symfony\Component\Process\PhpExecutableFinder;
  *
  * Its constructor is public API, its methods are internal: a user chooses a server for a client, he doesn't write one.
  *
- * Nothing is left when the current process ends, even with a fatal error. Only a signal that kills it leaves the servers
- * that have not received their request yet, and the private directory.
+ * No process is left when the current one ends, even when a signal kills it. The private directory then stays. Without a
+ * shell, on Windows for example, PHP can stay too.
  *
  * @extends AbstractServer<HttpConnection>
  */
@@ -71,7 +71,7 @@ final class BuiltInServer extends AbstractServer
         ], $documentRoot, [
             // The server would start that many processes
             'PHP_CLI_SERVER_WORKERS' => false,
-        ] + $this->env, $directory);
+        ] + $this->env, $directory, self::hasShell());
 
         return $this->add($connection, $process, [
             self::CONTEXT_FILE => self::serialize([
@@ -135,6 +135,15 @@ final class BuiltInServer extends AbstractServer
         );
 
         return str_replace($connection->secret, '', $errorOutput);
+    }
+
+    /**
+     * Whether a shell can watch PHP. The library works without one, as in the smallest containers.
+     */
+    private static function hasShell(): bool
+    {
+        // Silenced: open_basedir can forbid to look there
+        return DIRECTORY_SEPARATOR === '/' && @is_executable(ServerProcess::SHELL);
     }
 
     private function getPhpExecutable(): string
