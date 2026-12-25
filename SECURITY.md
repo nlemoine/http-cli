@@ -43,7 +43,7 @@ Before you report, please look through the [published advisories](https://github
 
 ## What counts as a vulnerability
 
-The client starts PHP, with its built-in server or with `php-cgi`, to run a script from the document root you configure, as the same user and with the same permissions as the code that calls it. With `PhpFpmServer`, it starts nothing: it sends the request to a PHP-FPM pool that already runs, and the script has the user and the permissions of this pool. In both cases, it replaces a web server, not a sandbox.
+The client starts PHP, with its built-in server or with `php-cgi`, to run a script from the document root you configure, as the same user and with the same permissions as the code that calls it. With `PhpFpmServer`, it starts nothing: it sends the request to a PHP-FPM pool that already runs, and the script has the user and the permissions of this pool. With `ChainServer`, both depend on the server that is available at the first request. In all cases, it replaces a web server, not a sandbox.
 
 Please report these:
 

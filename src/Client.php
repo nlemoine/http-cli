@@ -7,6 +7,7 @@ namespace n5s\HttpCli;
 use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\ScriptResolver;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
+use n5s\HttpCli\Exception\ConnectException;
 use n5s\HttpCli\Exception\ScriptNotFoundException;
 use n5s\HttpCli\Exception\ScriptNotReadableException;
 use n5s\HttpCli\Exception\TransportException;
@@ -80,9 +81,16 @@ final readonly class Client
     {
         $options ??= new RequestOptions();
 
+        try {
+            $defaultSession = $this->server->supportsSession() ? [] : null;
+        } catch (ConnectException) {
+            // No server is available. A static file needs none, and a script gets the same exception below.
+            $defaultSession = null;
+        }
+
         return $this->send(RequestFactory::fromOptions($method, $url, $options), new TransferOptions(
             timeout: $options->timeout ?? TransferOptions::DEFAULT_TIMEOUT,
-            session: $options->session ?? ($this->server->supportsSession() ? [] : null),
+            session: $options->session ?? $defaultSession,
         ));
     }
 
