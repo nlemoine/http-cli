@@ -156,8 +156,8 @@ final class ClientScriptResolutionTest extends AbstractHttpCliTestCase
         $this->assertNotFound($response);
     }
 
-    #[DataProvider('configuredFilesOutsideTheDocumentRootProvider')]
-    public function testConfiguredFileOutsideTheDocumentRootReturns404(string $file): void
+    #[DataProvider('frontControllersOutsideTheDocumentRootProvider')]
+    public function testFrontControllerOutsideTheDocumentRootReturns404(string $file): void
     {
         $file = str_replace('{tempDir}', $this->tempDir, $file);
 
@@ -169,20 +169,20 @@ final class ClientScriptResolutionTest extends AbstractHttpCliTestCase
     /**
      * @return iterable<string, array{string}>
      */
-    public static function configuredFilesOutsideTheDocumentRootProvider(): iterable
+    public static function frontControllersOutsideTheDocumentRootProvider(): iterable
     {
         yield 'relative path' => ['../outside.php'];
         yield 'absolute path' => ['{tempDir}/outside.php'];
     }
 
-    public function testMissingConfiguredFileReturns404(): void
+    public function testMissingFrontControllerReturns404(): void
     {
         $response = (new Client($this->testDocumentRoot, 'missing.php'))->request('GET', 'http://localhost/');
 
         $this->assertNotFound($response);
     }
 
-    public function testConfiguredFileGivenAsAnAbsolutePathInsideTheDocumentRootIsExecuted(): void
+    public function testFrontControllerGivenAsAnAbsolutePathInsideTheDocumentRootIsExecuted(): void
     {
         $file = $this->createTestFile('front', '<?php echo $_SERVER["SCRIPT_NAME"], "|", $_SERVER["SCRIPT_FILENAME"];');
 

@@ -187,7 +187,7 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
 
     public function testDirectoryRunsItsIndexWithoutAFrontController(): void
     {
-        $response = (new Client($this->testDocumentRoot, file: null))->request('GET', 'http://localhost/admin/');
+        $response = (new Client($this->testDocumentRoot, frontController: null))->request('GET', 'http://localhost/admin/');
 
         $this->assertSame('admin /admin/index.php', $response->getContent());
     }
@@ -196,14 +196,14 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
     {
         $this->createDirectory('empty');
 
-        $response = (new Client($this->testDocumentRoot, file: null))->request('GET', 'http://localhost/empty/');
+        $response = (new Client($this->testDocumentRoot, frontController: null))->request('GET', 'http://localhost/empty/');
 
         $this->assertSame([404, "File not found.\n"], [$response->getStatusCode(), $response->getContent()]);
     }
 
     public function testDocumentRootRunsItsIndexWithoutAFrontController(): void
     {
-        $response = (new Client($this->testDocumentRoot, file: null))->request('GET', 'http://localhost/');
+        $response = (new Client($this->testDocumentRoot, frontController: null))->request('GET', 'http://localhost/');
 
         $this->assertSame('index of the document root', $response->getContent());
     }

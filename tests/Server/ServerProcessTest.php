@@ -108,7 +108,7 @@ final class ServerProcessTest extends TestCase
                 }
             } catch (n5s\HttpCli\Exception\ConnectException) {
             }
-            echo $process->isStarted() && $process->isRunning() ? 'running' : 'ended';
+            echo $process->isRunning() ? 'running' : 'ended';
             $process->stop();
             PHP;
 

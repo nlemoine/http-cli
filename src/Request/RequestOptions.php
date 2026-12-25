@@ -50,14 +50,6 @@ final readonly class RequestOptions
     }
 
     /**
-     * Create empty RequestOptions (for default parameter)
-     */
-    public static function empty(): self
-    {
-        return new self();
-    }
-
-    /**
      * Validate options for consistency and correctness
      */
     private function validate(): void

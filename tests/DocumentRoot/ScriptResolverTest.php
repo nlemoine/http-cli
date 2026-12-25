@@ -224,11 +224,11 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
         $resolver = new ScriptResolver($this->tempDir . '/current/', $this->tempDir . '/current/probe.php');
 
         $this->assertScript('/sub/page.php', '', $resolver->resolvePath('/sub/page.php'));
-        $this->assertScript('/probe.php', '', $resolver->resolveFile());
+        $this->assertScript('/probe.php', '', $resolver->resolveFrontController());
 
         // Absolute path written with the target of the link
         $resolver = new ScriptResolver($this->tempDir . '/current', realpath($this->testDocumentRoot) . '/probe.php');
-        $this->assertScript('/probe.php', '', $resolver->resolveFile());
+        $this->assertScript('/probe.php', '', $resolver->resolveFrontController());
     }
 
     #[DataProvider('pathsBehindALinkProvider')]
@@ -263,7 +263,7 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
         $this->expectException(ScriptNotReadableException::class);
         $this->expectExceptionMessage('The script "' . $scriptName . '" is not readable.');
 
-        $path === null ? $resolver->resolveFile() : $resolver->resolvePath($path);
+        $path === null ? $resolver->resolveFrontController() : $resolver->resolvePath($path);
     }
 
     /**
@@ -303,18 +303,18 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
         $this->resolver()->resolvePath('/PROBE.php');
     }
 
-    #[DataProvider('filesProvider')]
-    public function testConfiguredFile(string $file, string $scriptName): void
+    #[DataProvider('frontControllersProvider')]
+    public function testFrontController(string $file, string $scriptName): void
     {
         $file = str_replace('{root}', $this->testDocumentRoot, $file);
 
-        $this->assertScript($scriptName, '', $this->resolver($file)->resolveFile());
+        $this->assertScript($scriptName, '', $this->resolver($file)->resolveFrontController());
     }
 
     /**
      * @return iterable<string, array{string, string}>
      */
-    public static function filesProvider(): iterable
+    public static function frontControllersProvider(): iterable
     {
         yield 'name' => ['probe.php', '/probe.php'];
         yield 'relative path' => ['./sub/../sub//page.php', '/sub/page.php'];
@@ -323,20 +323,20 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
         yield 'absolute path that is not normalized' => ['{root}//sub/../probe.php', '/probe.php'];
     }
 
-    #[DataProvider('filesNotFoundProvider')]
-    public function testConfiguredFileNotFound(string $file): void
+    #[DataProvider('frontControllersNotFoundProvider')]
+    public function testFrontControllerNotFound(string $file): void
     {
         $file = str_replace(['{root}', '{tempDir}'], [$this->testDocumentRoot, $this->tempDir], $file);
 
         $this->expectException(ScriptNotFoundException::class);
 
-        $this->resolver($file)->resolveFile();
+        $this->resolver($file)->resolveFrontController();
     }
 
     /**
      * @return iterable<string, array{string}>
      */
-    public static function filesNotFoundProvider(): iterable
+    public static function frontControllersNotFoundProvider(): iterable
     {
         yield 'missing' => ['missing.php'];
         yield 'empty' => [''];
@@ -351,16 +351,16 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
         yield 'directory that starts with the same name' => ['{root}-other/run.php'];
     }
 
-    public function testConfiguredFileCannotBeASymlinkLeavingTheDocumentRoot(): void
+    public function testFrontControllerCannotBeASymlinkLeavingTheDocumentRoot(): void
     {
         symlink($this->tempDir . '/outside.php', $this->testDocumentRoot . '/link.php');
 
         $this->expectException(ScriptNotFoundException::class);
 
-        $this->resolver('link.php')->resolveFile();
+        $this->resolver('link.php')->resolveFrontController();
     }
 
-    public function testWithoutAConfiguredFile(): void
+    public function testWithoutAFrontController(): void
     {
         $resolver = new ScriptResolver($this->testDocumentRoot, null);
 
@@ -371,7 +371,7 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
 
         $this->expectException(ScriptNotFoundException::class);
 
-        $resolver->resolveFile();
+        $resolver->resolveFrontController();
     }
 
     public function testTheDocumentRootMayBeTheRootOfTheFilesystem(): void
@@ -383,7 +383,7 @@ final class ScriptResolverTest extends AbstractHttpCliTestCase
         $path = $this->testDocumentRoot . '/probe.php';
         $resolver = new ScriptResolver('/', $path);
 
-        foreach ([$resolver->resolvePath($path), $resolver->resolveFile()] as $script) {
+        foreach ([$resolver->resolvePath($path), $resolver->resolveFrontController()] as $script) {
             $this->assertSame([realpath($path), $path], [$script?->realPath, $script?->scriptName]);
         }
     }

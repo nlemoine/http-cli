@@ -28,8 +28,8 @@ final readonly class Client
     private string $documentRoot;
 
     /**
-     * @param string|null $file The front controller: a path relative to the document root, or an absolute one inside it. Null
-     *                          when there is none.
+     * @param string|null $frontController A path relative to the document root, or an absolute one inside it. Null when there
+     *                                     is none.
      * @param array<string, string|null> $serverParams Entries of $_SERVER for every request, which win over the ones made
      *                                                 from it. Null removes one.
      * @param ServerInterface $server Runs the scripts. Several clients can use the same one, which then keeps the sessions
@@ -39,7 +39,7 @@ final readonly class Client
      */
     public function __construct(
         string $documentRoot,
-        private ?string $file = 'index.php',
+        private ?string $frontController = 'index.php',
         private ?StaticFiles $staticFiles = null,
         private array $serverParams = [],
         private ServerInterface $server = new BuiltInServer(),
@@ -135,7 +135,7 @@ final readonly class Client
         }
 
         $path = Url::parse($request->url)->path;
-        $resolver = new ScriptResolver($this->documentRoot, $this->file);
+        $resolver = new ScriptResolver($this->documentRoot, $this->frontController);
 
         try {
             $script = $resolver->resolvePath($path);
@@ -147,7 +147,7 @@ final readonly class Client
                     return PendingResponse::fromResponse($response, $options);
                 }
 
-                $script = $resolver->resolveFile();
+                $script = $resolver->resolveFrontController();
             }
         } catch (ScriptNotFoundException|ScriptNotReadableException $e) {
             // Not with the message of the exception, which holds the path of the request

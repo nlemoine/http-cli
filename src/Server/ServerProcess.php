@@ -139,11 +139,6 @@ final class ServerProcess
         }
     }
 
-    public function isStarted(): bool
-    {
-        return $this->process->isStarted();
-    }
-
     /**
      * It reads the output of the process too: PHP waits when nobody does. A copy of the current process gets false, and
      * leaves the output to the original.

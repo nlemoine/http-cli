@@ -200,13 +200,13 @@ final class ClientSendTest extends AbstractHttpCliTestCase
     #[TestWith(['page.php', '/', 'page'])]
     #[TestWith(['page.php', '/missing', 'page'])]
     #[TestWith([null, '/', 'index'])]
-    public function testTheFrontController(?string $file, string $path, string $content): void
+    public function testTheFrontController(?string $frontController, string $path, string $content): void
     {
         foreach (['index', 'page'] as $name) {
             $this->createTestFile($name, sprintf('<?php echo "%s";', $name));
         }
 
-        $this->assertSame($content, $this->createClient($file)->send(new Request('GET', $path))->getContent());
+        $this->assertSame($content, $this->createClient($frontController)->send(new Request('GET', $path))->getContent());
     }
 
     public function testAStaticFileNeedsNoPhp(): void
@@ -229,15 +229,15 @@ final class ClientSendTest extends AbstractHttpCliTestCase
     }
 
     /**
-     * @param string|null $file The front controller
+     * @param string|null $frontController Null when there is none
      */
     #[TestWith(['/missing.php', 'index.php'])]
     #[TestWith(['/', 'missing.php'])]
     #[TestWith(['/missing', null])]
     #[TestWith(['/a%0D%0AX-B:%201%00.php', 'index.php'])]
-    public function testAMissingScriptNeedsNoPhp(string $path, ?string $file): void
+    public function testAMissingScriptNeedsNoPhp(string $path, ?string $frontController): void
     {
-        $client = $this->createClient($file, server: new BuiltInServer(self::NO_PHP));
+        $client = $this->createClient($frontController, server: new BuiltInServer(self::NO_PHP));
 
         [$response, $calls] = $this->startWithoutPhp($client, new Request('GET', $path));
 
@@ -624,9 +624,9 @@ final class ClientSendTest extends AbstractHttpCliTestCase
         $this->assertSame([$root, rtrim($root, '\\/') . '/' . $path], json_decode($response->getContent(), true));
     }
 
-    private function createClient(?string $file = 'index.php', ?StaticFiles $staticFiles = null, BuiltInServer $server = new BuiltInServer()): Client
+    private function createClient(?string $frontController = 'index.php', ?StaticFiles $staticFiles = null, BuiltInServer $server = new BuiltInServer()): Client
     {
-        return new Client($this->testDocumentRoot, $file, $staticFiles, server: $server);
+        return new Client($this->testDocumentRoot, $frontController, $staticFiles, server: $server);
     }
 
     /**

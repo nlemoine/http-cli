@@ -70,7 +70,7 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
     protected function start(ServerInterface $server, Request $request, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
         $resolver = new ScriptResolver($this->getDocumentRoot(), 'index.php');
-        $script = $resolver->resolvePath(Url::parse($request->url)->path) ?? $resolver->resolveFile();
+        $script = $resolver->resolvePath(Url::parse($request->url)->path) ?? $resolver->resolveFrontController();
 
         return $server->start($request, $script, $this->getDocumentRoot(), ServerParams::fromRequest($request, $script, $this->getDocumentRoot()), $options, $maxHostConnections);
     }

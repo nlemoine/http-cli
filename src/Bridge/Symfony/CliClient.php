@@ -70,25 +70,4 @@ final class CliClient implements HttpClientInterface
             'client' => $this->httpCliClient,
         ] + $options);
     }
-
-    /**
-     * Factory method to create CliClient with document root
-     *
-     * @param array<string, mixed> $options Default options for all requests
-     */
-    public static function create(string $documentRoot, array $options = []): self
-    {
-        $httpCliClient = new Client($documentRoot);
-        return new self($httpCliClient, $options);
-    }
-
-    /**
-     * Factory method to create CliClient with existing Client
-     *
-     * @param array<string, mixed> $options Default options for all requests
-     */
-    public static function createFromClient(Client $httpCliClient, array $options = []): self
-    {
-        return new self($httpCliClient, $options);
-    }
 }
