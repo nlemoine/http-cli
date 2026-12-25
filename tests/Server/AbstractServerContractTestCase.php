@@ -597,14 +597,26 @@ abstract class AbstractServerContractTestCase extends AbstractServerTestCase
 
     public function testThePhpOptionsWin(): void
     {
-        $this->createTestFile('index', '<?php echo json_encode([ini_get("display_errors"), ini_get("opcache.enable"), ini_get("memory_limit"), $_SERVER["argv"] ?? null]);');
+        $this->createTestFile('index', '<?php echo json_encode([ini_get("display_errors"), ini_get("log_errors"), ini_get("opcache.enable"), ini_get("memory_limit"), $_SERVER["argv"] ?? null]);');
 
         $content = $this->send($this->createServer(['-d', 'memory_limit=99M', '-d', 'register_argc_argv=0']), new Request('GET', '/'))->getContent();
-        $this->assertContains($content, ['["0","0","99M",null]', '["0",false,"99M",null]']);
+        $this->assertContains($content, ['["0","1","0","99M",null]', '["0","1",false,"99M",null]']);
 
-        $content = $this->send($this->createServer(['-d', 'display_errors=1', '-d', 'opcache.enable=1', '-d', 'register_argc_argv=0']), new Request('GET', '/'))->getContent();
-        $this->assertStringStartsWith('["1",', $content);
-        $this->assertStringNotContainsString('"0"', $content);
+        $content = $this->send($this->createServer(['-d', 'display_errors=1', '-d', 'log_errors=0', '-d', 'opcache.enable=1', '-d', 'register_argc_argv=0']), new Request('GET', '/'))->getContent();
+        $this->assertMatchesRegularExpression('/^\["1","0",(?:"1"|false),/', $content);
+    }
+
+    /**
+     * As in the Docker images of PHP, where it displays the errors and doesn't log them.
+     */
+    public function testGivesTheMessageOfAFatalErrorWithoutPhpIni(): void
+    {
+        $this->createTestFile('index', '<?php unknown_function();');
+
+        $connection = $this->send($this->createServer(['-n']), new Request('GET', '/'));
+
+        $this->assertSame([500, ''], [$connection->getStatusCode(), $connection->getContent()]);
+        $this->assertStringContainsString('Call to undefined function unknown_function()', $connection->getErrorOutput());
     }
 
     public function testTheEnvironment(): void
