@@ -30,7 +30,9 @@ PHP 8.3 or newer is required.
 
 1.x ran the script on the command line, with superglobals and functions that imitated the ones of a web server. 2.0 runs it with the built-in server of PHP (`php -S`), for `Client::request()` and for the adapters. What the script gets, and what you get from it, is what PHP does with an HTTP request. Most of the changes below come from this.
 
-PHP must be able to listen on `127.0.0.1`. `symfony/http-foundation` is no longer required: add it to your own `composer.json` if you use it.
+PHP must be able to listen on `127.0.0.1`. Where it can't, two other servers need no port: `php-cgi`, or a PHP-FPM that already runs. They also give a script what the built-in server doesn't have, such as OPcache between the requests. See [Choosing the Server](README.md#choosing-the-server).
+
+`symfony/http-foundation` is no longer required: add it to your own `composer.json` if you use it.
 
 ## Client
 

@@ -6,9 +6,9 @@
 [![Code Coverage](https://img.shields.io/codecov/c/github/nlemoine/http-cli/main?style=flat-square)](https://app.codecov.io/gh/nlemoine/http-cli/)
 [![Total Downloads](https://img.shields.io/packagist/dt/n5s/http-cli.svg?style=flat-square)](https://packagist.org/packages/n5s/http-cli/stats)
 
-Serverless HTTP client - make requests to PHP scripts on the CLI.
+Make HTTP requests to PHP applications without a web server.
 
-This library lets you make HTTP requests to PHP applications without running a web server. There is no Apache or nginx to install, configure or start: PHP runs your script for the time of the request, and reads the request itself (`$_GET`, `$_POST`, `$_FILES`, `$_SERVER`, sessions, headers, cookies, etc.).
+There is no Apache or nginx to install, configure or start: PHP runs your script for the time of the request, and reads the request itself (`$_GET`, `$_POST`, `$_FILES`, `$_SERVER`, sessions, headers, cookies, etc.).
 
 Perfect for testing, CI pipelines, unreleased deployment or any scenario where spinning up a web server is overkill or not possible.
 
@@ -193,7 +193,7 @@ $options = RequestOptions::create()
 $response = $client->request('POST', '/api/endpoint', $options);
 ```
 
-A request has one body: `json()`, `formParams()`, `body()` and `multipart()` replace each other.
+`header()`, `userAgent()`, `cookie()` and `queryParam()` add a single value. A request has one body: `json()`, `formParams()`, `body()` and `multipart()` replace each other.
 
 The options are turned into an HTTP request, and PHP reads it as any other:
 
@@ -203,7 +203,7 @@ The options are turned into an HTTP request, and PHP reads it as any other:
 - A header that you set wins over the one the library would send. With another `Content-Type`, PHP doesn't read a form as a form.
 - When the `Cookie` header and `cookies()` have the same name, the script gets the value of `cookies()`.
 
-A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`. When there is no valid response, `request()` throws a `TransportException`, or its child `TimeoutException` when the time is over. Both are in `n5s\HttpCli\Exception`.
+A request that PHP would refuse, such as an invalid URL or method, throws an `InvalidArgumentException`. When there is no valid response, `request()` throws a `TransportException`. It is a `TimeoutException` when the time is over, and a `ConnectException` when PHP could not start or be reached: the script has not run then, so you can send the request again. The three of them are in `n5s\HttpCli\Exception`.
 
 ### Sessions
 
@@ -226,6 +226,35 @@ An application can set its own session handler, as Symfony does. It then keeps i
 `PhpFpmServer` can't do this: PHP-FPM keeps the sessions itself, a request with `session()` throws an `InvalidArgumentException`, and `getSession()` returns `null`. See [Using a Running PHP-FPM](#using-a-running-php-fpm).
 
 The adapters have no such option: PHP keeps the sessions as usual, and the script finds its session again when the request sends the cookie back.
+
+### Sending a Request As It Is
+
+`request()` builds an HTTP request from the options. `send()` takes the request itself, and adds nothing to it. It can also give you the response while the script runs, for a large file for example:
+
+```php
+use n5s\HttpCli\Request\Request;
+use n5s\HttpCli\Request\TransferOptions;
+
+$file = fopen('/tmp/export.csv', 'w');
+
+$response = $client->send(
+    new Request('POST', '/export', [['Content-Type', 'application/json']], '{"year":2026}'),
+    new TransferOptions(
+        timeout: 0,          // Seconds for the whole request, 60 by default, 0 for no limit
+        idleTimeout: 30.0,   // Seconds without anything sent or received, no limit by default
+        onHeaders: function (int $statusCode, array $headers, string $reasonPhrase): void {
+            // Before the first part of the body
+        },
+        onBody: function (string $data) use ($file): void {
+            fwrite($file, $data);
+        },
+    ),
+);
+```
+
+The headers are a list of `[name, value]`, so a name can repeat. The body is a string or a stream. With `onBody`, `getContent()` is empty. PHP gives up a large response when a callback takes more than ten seconds.
+
+`send()` leaves the sessions to PHP, as the adapters do. The `session` of `TransferOptions` does what [`session()`](#sessions) does.
 
 ## Response
 
@@ -262,7 +291,14 @@ $client = new Client(
 
 ### Choosing the Server
 
-`BuiltInServer` is the default one. It works everywhere, with the PHP you already have. `PhpCgiServer` runs each script with `php-cgi`, over FastCGI, as Apache and nginx do with PHP-FPM:
+| Server | What it needs | When to choose it |
+|---|---|---|
+| `BuiltInServer`, the default one | The PHP you already have, and the right to start a process and to listen on `127.0.0.1` | Tests, CI, and most of the other cases |
+| [`PhpCgiServer`](#keeping-the-processes) | `php-cgi`, the right to start a process, not Windows | Many requests from the same process, `.user.ini` files, large uploads |
+| [`PhpFpmServer`](#using-a-running-php-fpm) | A PHP-FPM that already runs | The script must run as on your site, or your host disables `proc_open()` |
+| [`ChainServer`](#order-of-preference) | One of the others | The same code runs on several machines |
+
+`PhpCgiServer` runs each script with `php-cgi`, over FastCGI, as Apache and nginx do with PHP-FPM:
 
 ```php
 use n5s\HttpCli\Client;
@@ -271,7 +307,7 @@ use n5s\HttpCli\Server\PhpCgiServer;
 $client = new Client('/path/to/your/app', server: new PhpCgiServer());
 ```
 
-It has the same three parameters, and `maxRequests`, which [keeps the processes](#keeping-the-processes). The library never takes it by itself. When your site already runs with PHP-FPM, `PhpFpmServer` can [use it](#using-a-running-php-fpm).
+It has the three parameters of `BuiltInServer`, and `maxRequests`, which [keeps the processes](#keeping-the-processes). The library never takes it by itself.
 
 What `PhpCgiServer` brings:
 
@@ -582,10 +618,10 @@ Running PHP for each request, with its built-in server, comes with some limitati
 
 | Feature | Reason |
 |---------|--------|
-| Persistent connections, keep-alive | Each request has its own connection to PHP |
+| Keep-alive | Each request has its own connection to PHP |
 | HTTP/2, HTTP/3, WebSockets | The built-in server of PHP doesn't have them |
 | Real SSL/TLS | No actual HTTPS handshake (URLs are parsed, not connected) |
-| Output streaming, Server-Sent Events | You get the response once the script is over. With Guzzle, `sink`, `on_headers` and `progress` get it while the script runs |
+| Output streaming, Server-Sent Events | You get the response once the script is over. The callbacks of [`send()`](#sending-a-request-as-it-is) get it while the script runs, and so do `sink`, `on_headers` and `progress` with Guzzle |
 | `fastcgi_finish_request()` | FPM-specific function, it works with [`PhpFpmServer`](#using-a-running-php-fpm) only |
 | APCu user cache, OPcache | Each request starts a new PHP process, unless you [keep them](#keeping-the-processes) or [use PHP-FPM](#using-a-running-php-fpm) |
 
