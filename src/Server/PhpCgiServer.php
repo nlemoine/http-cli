@@ -20,9 +20,9 @@ use n5s\HttpCli\Request\TransferOptions;
  * No process is left when the current one ends, even when a signal kills it. The private directory then stays. A copy that
  * a script has made with pcntl_fork() can stay too.
  *
- * @extends AbstractServer<FastCgiConnection>
+ * @extends AbstractProcessServer<FastCgiConnection>
  */
-final class PhpCgiServer extends AbstractServer
+final class PhpCgiServer extends AbstractProcessServer
 {
     /**
      * Written before the script by the file that gives it its session
@@ -129,7 +129,7 @@ final class PhpCgiServer extends AbstractServer
             '-b', self::getSocketPath($directory),
         ], $documentRoot, $this->getEnv(), $directory, isWatched: true);
 
-        return $this->add($connection, $process, [], $options, $maxHostConnections);
+        return $this->addWithProcess($connection, $process, [], $options, $maxHostConnections);
     }
 
     protected function connect(Connection $connection, ServerProcess $process): void

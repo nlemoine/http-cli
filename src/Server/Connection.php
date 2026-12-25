@@ -276,6 +276,20 @@ abstract class Connection
     }
 
     /**
+     * End a response that nothing completes: the process of the script has died. A web server answers with an error too.
+     *
+     * @throws TransportException When a part of the response is there. The callbacks can throw anything.
+     */
+    public function interrupt(): void
+    {
+        if ($this->isStarted()) {
+            throw new TransportException('PHP ended in the middle of the response.');
+        }
+
+        $this->receive("HTTP/1.1 500 Internal Server Error\r\n\r\n");
+    }
+
+    /**
      * End the request, with its response or with what went wrong.
      *
      * @param array<mixed>|null $session
