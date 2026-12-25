@@ -48,8 +48,7 @@ abstract class AbstractProcessServerContractTestCase extends AbstractServerContr
         $connection = $this->sendUntilTheScriptRuns($this->createServer(), $this->createUpload(), session: []);
 
         $this->assertNothingIsLeft();
-        $this->assertSame("started\n", $connection->getErrorOutput());
-        $this->assertTimeout($connection, isIdle: false);
+        $this->assertSame("started\n", $this->assertTimeout($connection, isIdle: false)->getErrorOutput());
     }
 
     #[RequiresPhpExtension('pcntl')]

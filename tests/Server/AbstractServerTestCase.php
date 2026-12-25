@@ -148,14 +148,17 @@ abstract class AbstractServerTestCase extends AbstractHttpCliTestCase
         return $process;
     }
 
-    protected function assertTimeout(Connection $connection, bool $isIdle): void
+    protected function assertTimeout(Connection $connection, bool $isIdle): TimeoutException
     {
         try {
             $connection->getContent();
-            $this->fail('The request has reached its limit');
         } catch (TimeoutException $e) {
             $this->assertSame($isIdle, $e->isIdle());
+
+            return $e;
         }
+
+        $this->fail('The request has reached its limit');
     }
 
     /**

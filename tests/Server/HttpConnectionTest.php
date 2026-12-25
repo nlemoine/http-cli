@@ -423,6 +423,19 @@ final class HttpConnectionTest extends TestCase
         ];
     }
 
+    public function testTheExceptionHasTheErrorOutputOfItsOwnRequest(): void
+    {
+        $exception = new TransportException('Failed');
+        $this->assertSame('', $exception->getErrorOutput());
+
+        // The callback of the second one waits for the first one, and lets its exception go
+        foreach (['first', 'second'] as $errorOutput) {
+            (new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions()))->close($errorOutput, exception: $exception);
+        }
+
+        $this->assertSame('first', $exception->getErrorOutput());
+    }
+
     public function testRefusesAnIncompleteResponse(): void
     {
         $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions());
