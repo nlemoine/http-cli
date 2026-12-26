@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Tests\Bridge\Guzzle;
 
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\NetworkException;
 use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Exception\RequestException;
@@ -244,6 +245,39 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertSame($request, $statsReceived->getRequest());
         $this->assertInstanceOf(ResponseInterface::class, $statsReceived->getResponse());
         $this->assertNull($statsReceived->getHandlerErrorData());
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('provideErrorOutputs')]
+    public function testOnStatsGetsTheErrorOutput(string $code, array $options, bool $isRejected, string $expected): void
+    {
+        $this->createTestFile('index', '<?php ' . $code);
+        $errorOutput = null;
+
+        $result = $this->createHandler()(new Request('GET', 'http://localhost/'), $options + [
+            RequestOptions::ON_STATS => static function (TransferStats $stats) use (&$errorOutput): void {
+                $errorOutput = $stats->getHandlerStat('error_output');
+            },
+        ])->then(null, static fn (\Throwable $reason): \Throwable => $reason)->wait();
+
+        $this->assertSame($isRejected, $result instanceof GuzzleException);
+        $this->assertStringContainsString($expected, $errorOutput);
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>, bool, string}>
+     */
+    public static function provideErrorOutputs(): iterable
+    {
+        yield 'fatal error' => ['unknown_function();', [], false, 'Call to undefined function unknown_function()'];
+        yield 'body that ends too early' => ['file_put_contents("php://stderr", "message"); header("Content-Encoding: gzip"); echo substr(gzencode("body"), 0, -4);', [
+            RequestOptions::DECODE_CONTENT => true,
+        ], true, 'message'];
+        yield 'callback that throws' => ['file_put_contents("php://stderr", "message"); echo "body";', [
+            RequestOptions::ON_HEADERS => static fn () => throw new \LogicException(),
+        ], true, 'message'];
     }
 
     public function testOnStatsTransferTimeIsPositive(): void
@@ -1287,6 +1321,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
         $this->assertInstanceOf(TransferStats::class, $stats);
         $this->assertSame($reason, $stats->getHandlerErrorData());
         $this->assertSame($body !== null, $stats->hasResponse());
+        $this->assertSame($body === null ? '' : 'message', $stats->getHandlerStat('error_output'));
         $this->assertGreaterThan(0.5, $stats->getTransferTime());
         $this->assertLessThan(25, $stats->getTransferTime());
     }
@@ -1296,7 +1331,7 @@ class CliHandlerTest extends AbstractHttpCliTestCase
      */
     public static function provideTimeouts(): iterable
     {
-        $part = '<?php echo "part"; while (ob_get_level() > 0) { ob_end_flush(); } flush();';
+        $part = '<?php file_put_contents("php://stderr", "message"); echo "part"; while (ob_get_level() > 0) { ob_end_flush(); } flush();';
 
         yield 'before the headers' => ['<?php', [
             RequestOptions::TIMEOUT => 0.5,

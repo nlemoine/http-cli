@@ -108,6 +108,35 @@ final class PendingResponseTest extends TestCase
         $this->assertNull(PendingResponse::fromResponse(new Response(200, [], ''), new TransferOptions())->getStartTime());
     }
 
+    /**
+     * Whatever the exception is: only a TransportException carries it
+     */
+    public function testARequestThatFailsHasItsErrorOutput(): void
+    {
+        $connection = self::createConnection();
+        $server = $this->createServer(static function () use ($connection): void {
+            $connection->close('error', exception: new RuntimeException('failure'));
+        });
+        $pending = PendingResponse::fromConnection($connection, $server);
+
+        $this->assertSame('', $pending->getErrorOutput());
+
+        self::getException($pending);
+
+        $this->assertSame('error', $pending->getErrorOutput());
+    }
+
+    public function testTheErrorOutputIsTheOneOfTheResponse(): void
+    {
+        $pending = PendingResponse::fromResponse(new Response(200, [], '', errorOutput: 'error'), new TransferOptions());
+
+        $this->assertSame('error', $pending->getErrorOutput());
+
+        $pending = PendingResponse::fromResponse(new Response(200, [], ''), new TransferOptions(onHeaders: static fn () => throw new RuntimeException('failure')));
+
+        $this->assertSame('', $pending->getErrorOutput());
+    }
+
     public function testThrowsTheSameExceptionEachTime(): void
     {
         $exception = new RuntimeException('failure');
