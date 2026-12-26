@@ -370,7 +370,7 @@ What to know:
 - **Your open files**: A process of PHP also gets the files and the sockets that are open in yours when it starts, and keeps them open. A file that you lock with `flock()` stays locked after `fclose()`, unless you call `flock($file, LOCK_UN)` before. A port that you listen on stays in use until the process ends.
 - **Who gets which process**: A process always has the same document root, and runs either the requests that have a session, the ones of `Client::request()`, or the ones that have none, as with the [adapters](#framework-adapters). When you mix them, there are more processes to start.
 - **Requests that fail**: A timeout, a `cancel()` or a crash stops the process of this request, not the other ones. When a process has ended while it was waiting, a new one gets the request. A script never runs twice.
-- **Settings**: The library sets `opcache.enable=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, `opcache.file_update_protection=2`, `opcache.revalidate_path=1`, `realpath_cache_size=0` and `user_ini.cache_ttl=-1`, and disables `opcache.preload`, `opcache.file_cache` and `opcache.jit`. `phpOptions` can change them again. If no link changes while the server lives, `'-d', 'opcache.revalidate_path=0'` saves some milliseconds with a framework. OPcache looks at the time of a file: if you replace a file with another one that has exactly the same time, add `'-d', 'opcache.enable=0'`.
+- **Settings**: The library sets `opcache.enable=1`, `opcache.validate_timestamps=1`, `opcache.revalidate_freq=0`, `opcache.file_update_protection=2`, `opcache.revalidate_path=1`, `realpath_cache_size=0` and `user_ini.cache_ttl=-1`, and disables `opcache.preload`, `opcache.file_cache` and `opcache.jit`. `phpOptions` can change them again. If no symbolic link changes while the server lives, `'-d', 'opcache.revalidate_path=0', '-d', 'realpath_cache_size=4M'` makes the requests faster with a framework: 4 ms instead of 17 for a small page of Symfony on a Mac. If a link changes, PHP can still run the files of the old target. OPcache looks at the time of a file: if you replace a file with another one that has exactly the same time, add `'-d', 'opcache.enable=0'`.
 - **Programs that a script leaves behind**: What they write to the error output can be in the one of another request.
 - **`pcntl_fork()` in a script**: The copy must end with `posix_kill(getmypid(), SIGKILL)`. With `exit`, it waits for other requests, as `php-cgi` does, and nobody stops it.
 
@@ -485,6 +485,8 @@ $client = new Client(
 ```
 
 `serverParams` wins over the request. Give the variables that your application needs, not the whole `getenv()`: a variable such as `HTTPS` or `SERVER_NAME` would replace the value of the URL, and with PHP-FPM `getenv()` also has the headers of the request that your process answers.
+
+WordPress looks at `SERVER_SOFTWARE` to know if the server can rewrite URLs. Without a name that it knows, its permalink settings suggest URLs with `/index.php/`. `serverParams: ['SERVER_SOFTWARE' => 'nginx']` gives the usual ones. With `Apache`, WordPress also writes the `.htaccess` of your project when you save these settings.
 
 ### Sharing a Server
 
