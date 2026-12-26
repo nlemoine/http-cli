@@ -289,7 +289,7 @@ $client = new Client(
     staticFiles: null,                   // StaticFiles to serve the files that aren't PHP scripts
     serverParams: [],                    // Entries of $_SERVER, as strings, null removes one
     server: new BuiltInServer(           // What runs PHP
-        phpExecutable: null,             // PHP binary path (auto-detected)
+        phpExecutable: null,             // PHP binary path, of PHP 8.3 or newer (auto-detected)
         phpOptions: [],                  // Arguments of the PHP binary, such as ['-d', 'memory_limit=512M']
         env: [],                         // Environment variables of PHP, false removes one
     ),
@@ -316,6 +316,8 @@ $client = new Client('/path/to/your/app', server: new PhpCgiServer());
 ```
 
 It has the three parameters of `BuiltInServer`, and `maxRequests`, which [keeps the processes](#keeping-the-processes). The library never takes it by itself.
+
+With these two servers, the PHP of `phpExecutable` must be 8.3 or newer, as the one that runs the library. `isAvailable()` doesn't check its version.
 
 What `PhpCgiServer` brings:
 
