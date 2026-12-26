@@ -146,6 +146,15 @@ final class PendingResponse
     }
 
     /**
+     * What PHP and the script wrote to the error output, once the request is over. A request that failed has one too,
+     * whatever its exception is.
+     */
+    public function getErrorOutput(): string
+    {
+        return $this->response instanceof Throwable ? '' : $this->response->getErrorOutput();
+    }
+
+    /**
      * Stop PHP: there will be no response. It does nothing when the request is over.
      */
     public function cancel(): void

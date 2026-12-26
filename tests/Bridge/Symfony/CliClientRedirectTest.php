@@ -472,6 +472,16 @@ final class CliClientRedirectTest extends AbstractHttpCliTestCase
         ], 2];
     }
 
+    public function testTheDebugInfoHasTheErrorOutputOfEachRequest(): void
+    {
+        $this->createTestFile('first', '<?php file_put_contents("php://stderr", "first"); header("Location: /second.php");');
+        $this->createTestFile('second', '<?php file_put_contents("php://stderr", "second");');
+        $response = (new CliClient(new Client($this->testDocumentRoot)))->request('GET', 'http://localhost/first.php');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame("* first\n* second\n", $response->getInfo('debug'));
+    }
+
     public function testARedirectToAStaticFile(): void
     {
         file_put_contents($this->testDocumentRoot . '/app.css', 'body{}');

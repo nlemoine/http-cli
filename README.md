@@ -269,6 +269,14 @@ $response->getSession();      // Session data array, null with PhpFpmServer
 $response->getErrorOutput();  // What PHP and the script wrote to the error output, such as the message of a fatal error
 ```
 
+With an [adapter](#framework-adapters), the error output is not in the response of your HTTP client, but you can still get it:
+
+| Adapter | With a response | Without a valid response |
+|---------|-----------------|--------------------------|
+| Guzzle | `getHandlerStat('error_output')` of the `TransferStats` that `on_stats` gets | The same one |
+| Symfony HttpClient | `getInfo('debug')`, each line after `* `, with the ones of the redirects | `getErrorOutput()` of the `TransportException` of this library, among the previous exceptions, when `max_duration` is reached or PHP can't start. There is nothing after an idle `timeout` |
+| WordPress Requests | `getErrorOutput()` of the response that the [`cli.after_send`](#wordpress-requests-1) hook gets | `getErrorOutput()` of the exception that `getData()` gives |
+
 ## Configuration
 
 ```php

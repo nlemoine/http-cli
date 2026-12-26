@@ -402,6 +402,9 @@ final class Transfer
                 $this->response,
                 self::getTime() - $this->startTime,
                 $exception,
+                [
+                    'error_output' => $this->pendingResponse?->getErrorOutput() ?? '',
+                ],
             ));
         }
     }

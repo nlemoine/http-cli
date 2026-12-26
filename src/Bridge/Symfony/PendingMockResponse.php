@@ -44,6 +44,11 @@ final class PendingMockResponse implements ResponseInterface
 
     private string $content = '';
 
+    /**
+     * The error output of every response
+     */
+    private string $debug = '';
+
     private readonly float $startTime;
 
     private float $totalTime = 0.0;
@@ -123,6 +128,11 @@ final class PendingMockResponse implements ResponseInterface
             ];
             $this->headers = [];
 
+            if ($response->getErrorOutput() !== '') {
+                // As cURL writes what is not a header: the profiler of Symfony makes a command with the headers it finds here
+                $this->debug .= '* ' . str_replace("\n", "\n* ", rtrim($response->getErrorOutput())) . "\n";
+            }
+
             foreach ($response->getHeaders() as $header) {
                 [$name, $value] = array_pad(explode(':', $header, 2), 2, '');
                 $this->headers[strtolower($name)][] = trim($value);
@@ -197,6 +207,7 @@ final class PendingMockResponse implements ResponseInterface
             'http_method' => $request->method,
             'url' => $request->url,
             'content_type' => $this->headers['content-type'][0] ?? null,
+            'debug' => $this->debug,
             'redirect_count' => $this->redirectResolver->getRedirectCount(),
             'redirect_url' => $this->redirectResolver->getRedirectUrl(),
             'response_headers' => $this->responseHeaders,

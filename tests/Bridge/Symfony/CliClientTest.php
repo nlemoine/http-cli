@@ -428,6 +428,37 @@ class CliClientTest extends AbstractHttpCliTestCase
         $response->getContent(true);
     }
 
+    /**
+     * Each line starts as the ones that cURL adds to the exchange: the profiler of Symfony takes any other for a header.
+     */
+    public function testTheErrorOutputIsInTheDebugInfo(): void
+    {
+        $this->createTestFile('index', '<?php file_put_contents("php://stderr", "first\nsecond\n"); echo "OK";');
+        $response = $this->createClient()->request('GET', 'http://localhost/');
+
+        $this->assertSame('OK', $response->getContent());
+        $this->assertSame("* first\n* second\n", $response->getInfo('debug'));
+        $this->assertSame("* first\n* second\n", $response->getInfo()['debug']);
+    }
+
+    public function testWithoutAnErrorOutputTheDebugInfoIsEmpty(): void
+    {
+        $this->createTestFile('index', '<?php echo "OK";');
+        $response = $this->createClient()->request('GET', 'http://localhost/');
+
+        $this->assertSame('OK', $response->getContent());
+        $this->assertSame('', $response->getInfo('debug'));
+    }
+
+    public function testTheMessageOfAFatalErrorIsInTheDebugInfo(): void
+    {
+        $this->createTestFile('index', '<?php unknown_function();');
+        $response = $this->createClient()->request('GET', 'http://localhost/');
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertMatchesRegularExpression('/^\* .*Call to undefined function unknown_function\(\)/', $response->getInfo('debug'));
+    }
+
     public function testResponseWithoutContentTypeIsHtml(): void
     {
         $this->createTestFile('index', '<?php ini_set("default_mimetype", "text/html"); ?><a href="/next">next</a>');
