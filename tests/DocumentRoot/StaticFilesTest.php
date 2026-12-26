@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use n5s\HttpCli\DocumentRoot\StaticFiles;
 use n5s\HttpCli\Tests\AbstractHttpCliTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 
 /**
@@ -192,6 +193,8 @@ final class StaticFilesTest extends AbstractHttpCliTestCase
         yield 'file in a nested hidden directory' => ['assets/.cache/app.css', '/assets/.cache/app.css'];
         yield 'file followed by a separator' => ['style.css', '/style.css/'];
         yield 'file followed by a percent-encoded separator' => ['style.css', '/style.css%2F'];
+        yield 'file followed by a dot segment' => ['style.css', '/style.css/.'];
+        yield 'file followed by a parent segment' => ['style.css', '/style.css/missing/..'];
         yield 'file followed by a null byte' => ['style.css', '/style.css%00'];
         yield 'null byte before an allowed extension' => ['config.php', '/config.php%00.css'];
     }
@@ -229,6 +232,62 @@ final class StaticFilesTest extends AbstractHttpCliTestCase
         yield 'directory' => ['/assets'];
         yield 'directory with a trailing separator' => ['/assets/'];
         yield 'directory named like a file' => ['/folder.css'];
+    }
+
+    #[TestWith(['/docs/'])]
+    #[TestWith(['//docs//'])]
+    #[TestWith(['/docs%2F'])]
+    #[TestWith(['/docs/.'])]
+    #[TestWith(['/docs/guide/..'])]
+    public function testADirectoryGivesItsIndex(string $path): void
+    {
+        $this->write($this->testDocumentRoot . '/docs/index.html', '<h1>Docs</h1>');
+
+        $this->assertResolvesTo('docs/index.html', new StaticFiles(), $path);
+    }
+
+    #[DataProvider('refusedIndexesProvider')]
+    public function testTheIndexOfADirectoryFollowsTheRulesOfTheFiles(string $file, string $path): void
+    {
+        $this->write($this->testDocumentRoot . '/' . $file, 'secret');
+
+        $this->assertNull((new StaticFiles())->resolve($this->documentRootRealPath, $path));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function refusedIndexesProvider(): iterable
+    {
+        yield 'directory without the trailing separator' => ['docs/index.html', '/docs'];
+        yield 'hidden directory' => ['.git/index.html', '/.git/'];
+        yield 'name in another case' => ['docs/INDEX.HTML', '/docs/'];
+        yield 'another extension' => ['docs/index.htm', '/docs/'];
+        yield 'directory with this name' => ['docs/index.html/app.css', '/docs/'];
+        yield 'parent directory' => ['docs/index.html', '/docs/missing/'];
+    }
+
+    public function testTheIndexOfADirectoryNeedsItsContentType(): void
+    {
+        $this->write($this->testDocumentRoot . '/docs/index.html', 'secret');
+
+        $this->assertNull((new StaticFiles(contentTypes: [
+            'css' => 'text/css',
+        ]))->resolve($this->documentRootRealPath, '/docs/'));
+    }
+
+    #[TestWith([''])]
+    #[TestWith(['/'])]
+    #[TestWith(['/assets/..'])]
+    public function testTheIndexOfTheDocumentRootIsTheFrontControllerIfThereIsOne(string $path): void
+    {
+        $this->write($this->testDocumentRoot . '/index.html', '<h1>Home</h1>');
+
+        $this->assertNull((new StaticFiles())->resolve($this->documentRootRealPath, $path));
+        $this->assertSame(
+            [$this->documentRootRealPath . DIRECTORY_SEPARATOR . 'index.html', 'text/html; charset=UTF-8'],
+            (new StaticFiles())->resolve($this->documentRootRealPath, $path, hasFrontController: false)
+        );
     }
 
     #[DataProvider('pathsEscapingTheDocumentRootProvider')]

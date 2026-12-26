@@ -183,7 +183,7 @@ final readonly class Client
             return null;
         }
 
-        $file = $this->staticFiles->resolve($documentRootRealPath, $path);
+        $file = $this->staticFiles->resolve($documentRootRealPath, $path, $this->frontController !== null);
 
         if ($file === null) {
             return null;

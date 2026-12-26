@@ -333,6 +333,40 @@ final class ClientStaticFilesTest extends AbstractHttpCliTestCase
         $this->assertSame(404, $client->request('GET', 'http://localhost/assets/missing.css')->getStatusCode());
     }
 
+    public function testADirectoryGivesItsIndexWithoutStartingPhp(): void
+    {
+        $this->createDirectory('docs');
+        file_put_contents($this->testDocumentRoot . '/docs/index.html', '<h1>Docs</h1>');
+        $client = new Client($this->testDocumentRoot, staticFiles: new StaticFiles(), server: new BuiltInServer($this->tempDir . '/missing-php'));
+
+        $response = $client->request('GET', 'http://localhost/docs/?a=b');
+
+        $this->assertSame([200, '<h1>Docs</h1>'], [$response->getStatusCode(), $response->getContent()]);
+        $this->assertContains('Content-Type: text/html; charset=UTF-8', $response->getHeaders());
+    }
+
+    public function testTheIndexOfADirectoryIsOnlyForStaticFiles(): void
+    {
+        $this->createDirectory('docs');
+        file_put_contents($this->testDocumentRoot . '/docs/index.html', 'html');
+
+        $this->assertFrontController('GET /docs/', (new Client($this->testDocumentRoot))->request('GET', 'http://localhost/docs/'));
+        $this->assertFrontController('POST /docs/', $this->client()->request('POST', 'http://localhost/docs/'));
+    }
+
+    public function testTheHtmlFileOfTheDocumentRootIsOnlyServedWithoutAFrontController(): void
+    {
+        file_put_contents($this->testDocumentRoot . '/index.html', 'html');
+
+        $this->assertFrontController('GET /', $this->client()->request('GET', 'http://localhost/'));
+
+        $client = new Client($this->testDocumentRoot, frontController: null, staticFiles: new StaticFiles());
+        $this->assertFrontController('GET /', $client->request('GET', 'http://localhost/'));
+
+        unlink($this->testDocumentRoot . '/index.php');
+        $this->assertSame('html', $client->request('GET', 'http://localhost/')->getContent());
+    }
+
     public function testNonExistentDocumentRootThrows(): void
     {
         $client = new Client($this->tempDir . '/missing-root', staticFiles: new StaticFiles());
