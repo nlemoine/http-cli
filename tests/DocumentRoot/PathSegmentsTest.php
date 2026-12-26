@@ -6,6 +6,7 @@ namespace n5s\HttpCli\Tests\DocumentRoot;
 
 use n5s\HttpCli\DocumentRoot\PathSegments;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class PathSegmentsTest extends TestCase
@@ -40,5 +41,20 @@ final class PathSegmentsTest extends TestCase
         yield 'parent segment above the root after a dot' => ['./../app.css', null];
         yield 'segment that only looks like a parent' => ['.../app.css', ['...', 'app.css']];
         yield 'hidden file' => ['.env', ['.env']];
+    }
+
+    #[TestWith(['', true])]
+    #[TestWith(['/', true])]
+    #[TestWith(['/docs/', true])]
+    #[TestWith(['/docs/.', true])]
+    #[TestWith(['/docs/..', true])]
+    #[TestWith(['.', true])]
+    #[TestWith(['/docs', false])]
+    #[TestWith(['/docs/...', false])]
+    #[TestWith(['/docs/a.', false])]
+    #[TestWith(["/docs/\n", false])]
+    public function testIsDirectory(string $path, bool $expected): void
+    {
+        $this->assertSame($expected, PathSegments::isDirectory($path));
     }
 }

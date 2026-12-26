@@ -208,16 +208,13 @@ final class ClientDirectoryIndexTest extends AbstractHttpCliTestCase
         $this->assertSame('index of the document root', $response->getContent());
     }
 
-    public function testStaticFilesDoNotChangeTheIndexOfADirectory(): void
+    public function testTheScriptOfADirectoryComesBeforeItsHtmlFile(): void
     {
-        $this->createDirectory('docs');
         file_put_contents($this->testDocumentRoot . '/admin/index.html', 'static');
-        file_put_contents($this->testDocumentRoot . '/docs/index.html', 'static');
 
         $client = new Client($this->testDocumentRoot, 'front.php', staticFiles: new StaticFiles());
 
         $this->assertSame('admin /admin/index.php', $client->request('GET', 'http://localhost/admin/')->getContent());
-        $this->assertFrontController($client->request('GET', 'http://localhost/docs/'));
     }
 
     private function client(): Client

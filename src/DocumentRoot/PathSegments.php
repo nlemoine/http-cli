@@ -41,4 +41,14 @@ final class PathSegments
 
         return $segments;
     }
+
+    /**
+     * Whether a path names a directory, which a web server answers with its index: it ends with a separator, "." or "..".
+     *
+     * @param string $path Path with "/" as separator
+     */
+    public static function isDirectory(string $path): bool
+    {
+        return preg_match('#(^|/)\.{0,2}$#D', $path) === 1;
+    }
 }

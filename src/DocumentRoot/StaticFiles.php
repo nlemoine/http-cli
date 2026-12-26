@@ -18,6 +18,8 @@ use RuntimeException;
  * Symbolic links are followed as long as the file they lead to is inside the document root or one of the allowed
  * roots. The file they lead to must pass the same extension and hidden file rules as the request path.
  *
+ * A directory gives its "index.html", with the same rules, unless it has an "index.php": this script runs first.
+ *
  * Names are compared byte for byte with the entries of each directory, as a case-sensitive filesystem does. The rules
  * above are checked on names: they would mean nothing on a filesystem that opens the same file under several names.
  */
@@ -69,6 +71,8 @@ final readonly class StaticFiles
     private const string WELL_KNOWN = '.well-known';
 
     private const string SCRIPT_EXTENSION = 'php';
+
+    private const string DIRECTORY_INDEX = 'index.html';
 
     /**
      * @var list<string>
@@ -133,9 +137,10 @@ final readonly class StaticFiles
      *
      * @param string $documentRootRealPath Resolved path of the document root
      * @param string $path Path of the request URL, still percent-encoded
+     * @param bool $hasFrontController Whether a script is the index of the document root itself
      * @return array{string, string}|null [realPath, contentType], or null when no file can be served for this path
      */
-    public function resolve(string $documentRootRealPath, string $path): ?array
+    public function resolve(string $documentRootRealPath, string $path, bool $hasFrontController = true): ?array
     {
         $roots = $this->roots($documentRootRealPath);
 
@@ -150,18 +155,17 @@ final readonly class StaticFiles
             $path = str_replace('\\', '/', $path);
         }
 
-        if (str_ends_with($path, '/')) {
-            // A directory
-            return null;
-        }
-
         $segments = PathSegments::normalize($path);
 
-        if ($segments === null || $segments === [] || self::hasHiddenSegment($segments)) {
+        if ($segments === null || ($segments === [] && $hasFrontController) || self::hasHiddenSegment($segments)) {
             return null;
         }
 
-        $contentType = $this->contentTypes[self::extension($segments[array_key_last($segments)])] ?? null;
+        if (PathSegments::isDirectory($path)) {
+            $segments[] = self::DIRECTORY_INDEX;
+        }
+
+        $contentType = $this->contentTypes[self::extension(implode('/', $segments))] ?? null;
 
         if ($contentType === null) {
             return null;

@@ -54,7 +54,7 @@ final readonly class ScriptResolver
             throw new ScriptNotFoundException($path);
         }
 
-        $isDirectory = preg_match('#(^|/)\.{0,2}$#D', $path) === 1;
+        $isDirectory = PathSegments::isDirectory($path);
 
         foreach ($segments as $index => $segment) {
             if (! str_ends_with($segment, '.php')) {

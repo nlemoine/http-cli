@@ -512,6 +512,7 @@ Not every file of the document root is served:
 - Only the extensions listed in `StaticFiles::DEFAULT_CONTENT_TYPES` are served (HTML, CSS, JavaScript, JSON, images, fonts, audio and video). It is an allow list, so a `.php.bak`, `.sql` or `.yaml` file is never sent. Pass your own `contentTypes` to change it, `php` can't be one of them.
 - Hidden files and directories (a name starting with a dot) are never served, except `.well-known`.
 - Names are compared byte for byte, as on a case-sensitive filesystem. `/assets/APP.CSS` is not served for `assets/app.css`, on macOS and Windows either.
+- The path of a directory, such as `/docs/`, gives its `index.html` when it has no `index.php`. `/docs` goes to the front controller, there is no redirect. So does `/`, unless `frontController` is `null`.
 - A symbolic link is followed only when the file it leads to is inside the document root. If your links lead elsewhere (`public/bundles` to `vendor/`, a shared uploads directory), list these directories in `allowedRoots`. The file a link leads to must pass the rules above too.
 
 ```php
@@ -656,7 +657,7 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **Limits**: The URL and the headers can't be larger than 80 KB together. The path of the URL, without the query string, can't be larger than 16 KB with PHP 8.3, nor before PHP 8.4.29, 8.5.14 and 8.6.1. A larger request throws an exception. With PHP 8.6, a body above `post_max_size` gives a `413`. `max_execution_time` applies, unlike on the command line.
 - **Large responses**: PHP gives up a large response that nobody reads for ten seconds. It only concerns the [adapters](#framework-adapters), when your process is busy with something else.
 - **Network**: PHP must be able to listen on `127.0.0.1`, which some containers and sandboxes forbid.
-- **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file. A directory is not resolved to its `index.html`.
+- **Static files**: Images, fonts, CSS and JS are not served unless you enable [static files](#static-files). The whole file is read in memory, except for a `HEAD` request. Conditional requests (`If-Modified-Since`) and `Range` requests are not handled: the response is always a `200` with the whole file.
 - **Performance**: Starting PHP for each request takes time, unless you [keep the processes](#keeping-the-processes) or [use PHP-FPM](#using-a-running-php-fpm), but there is no DNS resolution, TLS handshake or network latency.
 
 ## License

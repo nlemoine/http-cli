@@ -141,6 +141,7 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 - The path is decoded: `/%61dmin/` runs `admin/index.php`. It ran the front controller.
 - A path above the document root, or a directory whose `index.php` is a link that leaves it, gives a `404`. It ran the front controller.
 - A script that can't be read gives a `403`. It was a `500`.
+- With `StaticFiles`, `/docs/` gives `docs/index.html` when there is no `docs/index.php`. It ran the front controller.
 - With `frontController: null` (`file: null` in 1.x), `/` runs `index.php`, and a path that names nothing gives a `404`. It threw a `RuntimeException`.
 
 ## Guzzle
