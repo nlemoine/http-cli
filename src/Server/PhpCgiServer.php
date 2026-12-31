@@ -177,6 +177,7 @@ final class PhpCgiServer extends AbstractProcessServer
         }
 
         parent::checkSystem();
+        self::checkFunctions(...FastCgiConnection::FUNCTIONS);
     }
 
     /**

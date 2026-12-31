@@ -53,6 +53,16 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
     }
 
     /**
+     * The built-in server doesn't need it.
+     */
+    public function testIsNotAvailableWithoutTheFunctionThatEndsTheRequest(): void
+    {
+        $output = $this->runCaller('try { $server->checkAvailability(); } catch (n5s\HttpCli\Exception\ConnectException $e) { echo $e->getMessage(); }', phpOptions: ['-d', 'disable_functions=stream_socket_shutdown'])->getOutput();
+
+        $this->assertSame('The server needs the function stream_socket_shutdown(), which is disabled.', $output);
+    }
+
+    /**
      * php-cgi ends by itself only when the script does, whatever signal asks for it.
      */
     public function testKillsASleepingScriptAtOnce(): void

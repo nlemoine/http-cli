@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Server\Process;
 
 use n5s\HttpCli\Exception\ConnectException;
-use n5s\HttpCli\Exception\TransportException;
 use Symfony\Component\Process\Exception\ExceptionInterface;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
@@ -115,7 +114,7 @@ final class ServerProcess
     }
 
     /**
-     * @throws TransportException When the directory can't be created, or PHP can't be started. stop() removes what is left.
+     * @throws ConnectException When the directory can't be created, or PHP can't be started. stop() removes what is left.
      */
     public function start(): void
     {

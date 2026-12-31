@@ -48,9 +48,9 @@ abstract class AbstractProcessServer extends AbstractServer
     private const float CLOSE_TIMEOUT = 1.0;
 
     /**
-     * What it takes to start PHP, to stop it and to connect to it. Some hosts disable them, in this order.
+     * What it takes to start PHP and to stop it. Many hosts disable the first one, and some of them the others.
      */
-    private const array FUNCTIONS = ['proc_open', 'proc_get_status', 'proc_close', 'proc_terminate', 'stream_socket_client'];
+    private const array FUNCTIONS = ['proc_open', 'proc_get_status', 'proc_close', 'proc_terminate', 'usleep'];
 
     /**
      * @var WeakMap<TConnection, array{process: ServerProcess, files: array<string, string>, session: array<mixed>|null, maxHostConnections: int}>
@@ -325,11 +325,7 @@ abstract class AbstractProcessServer extends AbstractServer
      */
     protected function checkSystem(): void
     {
-        foreach (self::FUNCTIONS as $function) {
-            if (! function_exists($function)) {
-                throw new ConnectException(sprintf('Could not start PHP: the function %s() is disabled.', $function));
-            }
-        }
+        self::checkFunctions(...self::FUNCTIONS);
     }
 
     /**

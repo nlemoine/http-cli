@@ -180,9 +180,14 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
     }
 
     /**
-     * Some hosts disable it.
+     * Some hosts disable them.
      */
-    public function testIsNotAvailableWithoutTheRightToConnect(): void
+    #[TestWith(['restore_error_handler'])]
+    #[TestWith(['set_error_handler'])]
+    #[TestWith(['stream_select'])]
+    #[TestWith(['stream_socket_client'])]
+    #[TestWith(['stream_socket_shutdown'])]
+    public function testIsNotAvailableWithoutAFunctionItNeeds(string $function): void
     {
         $this->createTestFile('index', '');
 
@@ -194,9 +199,29 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
                 echo "\n", $e->getMessage();
             }
             PHP
-            , phpOptions: ['-d', 'disable_functions=stream_socket_client'])->getOutput();
+            , phpOptions: ['-d', 'disable_functions=' . $function])->getOutput();
 
-        $this->assertSame("false\nCould not connect to PHP: the function stream_socket_client() is disabled.", $output);
+        $this->assertSame("false\nThe server needs the function " . $function . '(), which is disabled.', $output);
+    }
+
+    /**
+     * Some hosts disable it, and only a server that starts PHP needs it.
+     */
+    public function testWorksWithoutUsleep(): void
+    {
+        $this->createTestFile('index', '<?php usleep(100000); echo "ok";');
+
+        $output = $this->runCaller(<<<'PHP'
+            echo json_encode($server->isAvailable()), ' ';
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), ['REQUEST_METHOD' => 'GET']);
+            while (! $connection->isClosed()) {
+                $server->select(1.0);
+            }
+            echo $connection->getContent();
+            PHP
+            , ['-d', 'disable_functions=usleep'])->getOutput();
+
+        $this->assertSame('true ok', $output);
     }
 
     /**
@@ -637,9 +662,12 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
         return new PhpFpmPool(self::getExecutable(PhpFpmServer::class), $phpOptions);
     }
 
-    private function runCaller(string $code): Process
+    /**
+     * @param list<string> $phpOptions
+     */
+    private function runCaller(string $code, array $phpOptions = []): Process
     {
-        return $this->runCallerWith(PhpFpmServer::class, [PhpFpmPool::getShared(self::getExecutable(PhpFpmServer::class))->address], $code);
+        return $this->runCallerWith(PhpFpmServer::class, [PhpFpmPool::getShared(self::getExecutable(PhpFpmServer::class))->address], $code, phpOptions: $phpOptions);
     }
 
     private function getConnectException(ServerInterface $server): ConnectException

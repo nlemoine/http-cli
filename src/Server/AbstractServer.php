@@ -22,6 +22,11 @@ use Throwable;
 abstract class AbstractServer implements ServerInterface
 {
     /**
+     * What it takes to talk to PHP and to wait for it. Some hosts disable them.
+     */
+    private const array FUNCTIONS = ['stream_socket_client', 'stream_select', 'set_error_handler', 'restore_error_handler'];
+
+    /**
      * @var array<int, array{connection: TConnection, maxHostConnections: int, callerId: int|false}>
      *      Requests that are not over, by ID of their connection and in the order of their turns. The ones that have a PHP
      *      come first, then the ones that wait. The caller is the process that has started the request.
@@ -148,6 +153,21 @@ abstract class AbstractServer implements ServerInterface
         // Not the one of another process, of which this one is a copy
         if (isset($this->requests[$id]) && $this->requests[$id]['callerId'] === ServerProcess::getCallerId()) {
             $this->close($id, new TransportException('The request was canceled.'));
+        }
+    }
+
+    /**
+     * To call before anything else: PHP would stop with an error in the middle of a request.
+     *
+     * @param string ...$functions The ones that this server needs too
+     * @throws ConnectException
+     */
+    protected static function checkFunctions(string ...$functions): void
+    {
+        foreach ([...$functions, ...self::FUNCTIONS] as $function) {
+            if (! function_exists($function)) {
+                throw new ConnectException(sprintf('The server needs the function %s(), which is disabled.', $function));
+            }
         }
     }
 
