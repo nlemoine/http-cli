@@ -62,6 +62,11 @@ final class Transfer
      */
     private ?Throwable $exception = null;
 
+    /**
+     * What the progress callback has thrown, with Guzzle 7
+     */
+    private ?Throwable $progressException = null;
+
     private bool $isInCallback = false;
 
     private int $uploadSize = 0;
@@ -140,7 +145,7 @@ final class Transfer
      * End a request that is over.
      *
      * @throws GuzzleException When there is no complete response
-     * @throws Throwable What the on_stats callback has thrown
+     * @throws Throwable What the on_stats callback has thrown, or the progress one with Guzzle 7
      */
     public function getResponse(): ResponseInterface
     {
@@ -380,6 +385,7 @@ final class Transfer
 
     /**
      * @throws RequestException With what the callback has thrown
+     * @throws Throwable What the progress callback has thrown, with Guzzle 7
      */
     private function call(string $option, mixed ...$arguments): mixed
     {
@@ -390,6 +396,11 @@ final class Transfer
         try {
             return $this->options[$option](...$arguments);
         } catch (Throwable $e) {
+            if ($option === RequestOptions::PROGRESS && ! self::isGuzzle8()) {
+                // cURL lets it through
+                throw $this->progressException = $e;
+            }
+
             throw $this->createRequestException(sprintf('An error was encountered during the %s event', $option), $e);
         }
     }
@@ -414,7 +425,7 @@ final class Transfer
      */
     private function createException(Throwable $e): Throwable
     {
-        if ($e instanceof GuzzleException) {
+        if ($e instanceof GuzzleException || $e === $this->progressException) {
             return $e;
         }
 
