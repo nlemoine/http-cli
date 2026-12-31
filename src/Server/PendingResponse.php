@@ -92,7 +92,7 @@ final class PendingResponse
      *
      * @param float|null $seconds Seconds to wait at most, 0 to only move what can be. Null to wait for the end.
      * @return bool Whether the request is over
-     * @throws LogicException When a callback of this request calls it: nothing more comes until the callback returns
+     * @throws LogicException When a callback of this request is running: nothing more comes until it returns
      */
     public function wait(?float $seconds = null): bool
     {
@@ -100,7 +100,7 @@ final class PendingResponse
 
         while ($this->response instanceof Connection && ! $this->response->isClosed()) {
             if ($this->response->isInCallback()) {
-                throw new LogicException('A callback can not wait for the response of its own request.');
+                throw new LogicException('A callback can not wait for a request whose callback is running, such as its own.');
             }
 
             $remaining = max(0.0, $end - self::getTime());
@@ -118,7 +118,7 @@ final class PendingResponse
      * Wait for the response. Each call gives the same one, or throws the same exception.
      *
      * @throws TransportException When PHP takes too long, gives no valid response or was stopped by cancel()
-     * @throws LogicException When a callback of this request calls it
+     * @throws LogicException When a callback of this request is running
      * @throws Throwable What a callback has thrown
      */
     public function getResponse(): Response

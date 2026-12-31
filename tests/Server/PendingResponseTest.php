@@ -220,7 +220,7 @@ final class PendingResponseTest extends TestCase
                 $connection->receive(self::RESPONSE);
                 $this->fail('The callback has waited');
             } catch (LogicException $e) {
-                $this->assertSame('A callback can not wait for the response of its own request.', $e->getMessage());
+                $this->assertSame('A callback can not wait for a request whose callback is running, such as its own.', $e->getMessage());
             }
 
             $this->assertSame([], $server->timeouts);

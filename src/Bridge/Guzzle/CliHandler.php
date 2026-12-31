@@ -45,13 +45,14 @@ final class CliHandler
 
     /**
      * @param array<string, mixed> $options
-     * @throws RequestException When the version of the protocol is not supported
+     * @throws RequestException When there is no such version of the protocol
      */
     public function __invoke(RequestInterface $request, array $options = []): PromiseInterface
     {
         $protocolVersion = $request->getProtocolVersion();
 
-        if ($protocolVersion !== '1.0' && $protocolVersion !== '1.1') {
+        // PHP answers in HTTP/1.1 to all of them, as cURL does when the server has nothing later
+        if (! in_array($protocolVersion, ['1.0', '1.1', '2', '2.0', '3', '3.0'], true)) {
             // Not a network failure: a retry would give the same
             throw new RequestException(sprintf('HTTP/%s is not supported by the CLI handler.', $protocolVersion), $request);
         }
@@ -74,7 +75,7 @@ final class CliHandler
         if ($transfer->isInCallback()) {
             $this->cancel($transfer);
 
-            throw new RequestException('A callback can not wait for the response of its own request.', $transfer->request);
+            throw new RequestException('A callback can not wait for a request whose callback is running, such as its own.', $transfer->request);
         }
 
         while (isset($this->transfers[spl_object_id($transfer)])) {
