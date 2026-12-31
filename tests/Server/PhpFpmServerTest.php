@@ -374,6 +374,7 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
         $connection = $this->send($server, new Request('GET', '/?die'));
 
         $this->assertSame([500, 'Internal Server Error', [], ''], [$connection->getStatusCode(), $connection->getReasonPhrase(), $connection->getHeaders(), $connection->getContent()]);
+        $this->assertSame("PHP ended before it sent a response.\n", $connection->getErrorOutput());
         // Another worker replaces it
         $this->assertSame('ok', $this->send($server, new Request('GET', '/'))->getContent());
     }

@@ -36,6 +36,28 @@ final class HttpConnectionTest extends TestCase
     }
 
     /**
+     * A callback can give up the request, then throw.
+     */
+    public function testTellsOnceThatPhpHasEnded(): void
+    {
+        $exception = new TransportException('thrown');
+        $connection = new HttpConnection(new Request('GET', '/'), 'secret', new TransferOptions(onHeaders: static fn () => throw $exception));
+
+        try {
+            $connection->interrupt(137);
+            $this->fail('The callback was not called');
+        } catch (TransportException $e) {
+            $this->assertSame($exception, $e);
+        }
+
+        $connection->close('last words');
+        $connection->close($connection->getErrorOutput(), exception: $exception);
+
+        $errorOutput = "last words\nPHP ended before it sent a response, with the exit code 137.\n";
+        $this->assertSame([$errorOutput, $errorOutput], [$connection->getErrorOutput(), $exception->getErrorOutput()]);
+    }
+
+    /**
      * @return iterable<string, array{0: Request, 1: string, 2: list<string>, 3?: string}>
      */
     public static function provideRequests(): iterable

@@ -52,7 +52,8 @@ final readonly class Response
     }
 
     /**
-     * What PHP and the script wrote to the error output, such as the messages of error_log(). Only its last megabyte.
+     * What PHP and the script wrote to the error output, such as the messages of error_log(). Only its last megabyte. The
+     * last line tells when PHP has ended without a response.
      */
     public function getErrorOutput(): string
     {

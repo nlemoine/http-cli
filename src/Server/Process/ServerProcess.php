@@ -158,6 +158,17 @@ final class ServerProcess
         return $this->hasOutput;
     }
 
+    /**
+     * @return int|null 128 and the number of the signal when one has ended the process. Null while it runs, in a copy of the
+     *                  current process, and when the current process has waited for all its children itself.
+     */
+    public function getExitCode(): ?int
+    {
+        $exitCode = $this->callerId === self::getCallerId() ? $this->process->getExitCode() : null;
+
+        return $exitCode === -1 ? null : $exitCode;
+    }
+
     public function getErrorOutput(): string
     {
         return $this->errorOutput;
