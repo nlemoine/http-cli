@@ -59,6 +59,7 @@ These aren't vulnerabilities:
 - **Anything the executed script does on its own.** It runs with your permissions on purpose, or with the ones of the PHP-FPM pool you choose.
 - **Environment variables of the calling process.** A PHP process that the client starts inherits them, like any process you start, so `getenv()` can read them, and `$_ENV` when `variables_order` contains `E`.
 - **What PHP itself keeps in a process that you choose to keep**, with `maxRequests` of `PhpCgiServer`: OPcache, APCu, persistent connections and the memory of the extensions are shared by the requests of this server, as with PHP-FPM.
+- **Enums in the session of a script.** To give you this session, PHP loads the class of each enum it holds in your process, with your autoloaders. The script chooses these names, so your autoloaders can be asked for any class, even one that isn't an enum. PHP creates no object of it, and the objects of the session never get one of your classes.
 - **Who can reach your PHP-FPM pool, and what it is allowed to do.** The address you give to `PhpFpmServer`, the rights of the socket and the configuration of the pool are yours. The connection is not encrypted.
 - **Variables you choose to pass to the script**, with `serverParams`, `env` or `phpOptions`.
 - **Files you choose to serve** with `StaticFiles`: the extensions you add to the content types, and the files of the directories you list in `allowedRoots`.

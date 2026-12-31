@@ -109,6 +109,8 @@ A `timeout` throws what Guzzle throws over HTTP: a `ConnectException` with Guzzl
 composer require symfony/http-client
 ```
 
+Symfony HttpClient 7.4.24+ and 8.1.12+ are supported.
+
 ```php
 use n5s\HttpCli\Bridge\Symfony\CliClient;
 use n5s\HttpCli\Client;
@@ -128,6 +130,8 @@ The client behaves as the ones of Symfony: `request()` doesn't wait for the scri
 ```bash
 composer require rmccue/requests
 ```
+
+Requests 2.0.1+ is supported.
 
 ```php
 use WpOrg\Requests\Requests;
@@ -220,7 +224,7 @@ $response = $client->request('GET', '/account',
 );
 ```
 
-An object of the session is a `__PHP_Incomplete_Class` for you, and the object again for the next script. When the session holds an enum that your process can't load, PHP can't read any of it: `getSession()` gives an empty array.
+An object of the session is a `__PHP_Incomplete_Class` for you, and the object again for the next script. To read an enum, PHP loads the class that the session names in your process, with your autoloaders. When it can't, it reads nothing of the session: `getSession()` gives an empty array.
 
 An application can set its own session handler, as Symfony does. It then keeps its session itself: `session()` is not read, and `getSession()` gives back what you gave. Send the cookie of the session with the next request, as a browser does. The sessions that PHP stores last as long as the server.
 
@@ -657,8 +661,9 @@ Running PHP for each request, with its built-in server, comes with some limitati
 - **PHP that crashes**: When PHP dies before it has sent anything (a segmentation fault, a `kill -9`), the response is an empty `500`, and the last line of `getErrorOutput()` tells it, with the exit code of PHP when there is one. When a part of the response has arrived, the request throws a `TransportException`.
 - **End of your process**: Except with `PhpFpmServer`, PHP ends with it, even when a `kill -9` ends it. Only temporary files are left then. A script that is given up, after a timeout or a `cancel()`, is killed at once too: its shutdown functions don't run. A copy of your process made with `pcntl_fork()` can keep PHP alive until the copy ends. On Windows, or without a `/bin/sh`, a process that is killed can leave PHP running.
 - **SAPI**: `PHP_SAPI` is `cli-server`. Some front controllers return `false` in this case to let the server send a static file: the response is then a `404` that tells to enable [static files](#static-files).
-- **Response headers**: They are the ones of PHP, `X-Powered-By` included when `expose_php` is on, and with the default type spelled `Content-type`. A repeated header is not joined into one, a `204` and a `304` keep their `Content-type`, and a `Status:` header doesn't change the status.
+- **Response headers**: They are the ones of PHP, `X-Powered-By` included when `expose_php` is on, and with the default type spelled `Content-type`. A repeated header is not joined into one, a `204` and a `304` keep their `Content-type`, and a `Status:` header doesn't change the status. When a script sends `Transfer-Encoding: chunked` and writes the chunks itself, you get them as they are.
 - **Request headers**: `getallheaders()` keeps the case you give to the names, and a name with a `_` or a `.` reaches the script. `SERVER_NAME` and `SERVER_PORT` come from the URL, even with another `Host` header.
+- **`filter_input()`**: `INPUT_SERVER` only has `QUERY_STRING` and the headers of the request, as with any built-in server of PHP: `filter_input(INPUT_SERVER, 'REQUEST_URI')` is `null`. Use `$_SERVER`.
 - **Included files**: The library has a file that PHP runs before your script. It is the first one of `get_included_files()`, and the last frame of a stack trace. An `auto_prepend_file` runs before it, when `REQUEST_URI` still starts with a random directory.
 - **Limits**: The URL and the headers can't be larger than 80 KB together. The path of the URL, without the query string, can't be larger than 16 KB with PHP 8.3, nor before PHP 8.4.29, 8.5.14 and 8.6.1. A larger request throws an exception. With PHP 8.6, a body above `post_max_size` gives a `413`. `max_execution_time` applies, unlike on the command line.
 - **Large responses**: PHP gives up a large response that nobody reads for ten seconds. It only concerns the [adapters](#framework-adapters), when your process is busy with something else.
