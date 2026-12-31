@@ -200,6 +200,7 @@ The options are turned into an HTTP request, and PHP reads it as any other:
 - The script gets strings: `true` is `"1"`, `false` is `"0"` in a form or a query and `""` in a cookie. `null` and empty arrays are left out.
 - `$_POST` and `$_FILES` are filled for a `POST` only. For a `PUT`, a `PATCH` or a `DELETE`, read `php://input`.
 - The limits of your `php.ini` apply: `post_max_size`, `upload_max_filesize`, `max_input_vars`, etc.
+- The type of a file in `multipart()` comes from its extension, not from its contents, as with a browser. It is `application/octet-stream` when the extension is unknown. To send another one, add `'headers' => ['Content-Type' => 'image/png']` to the part.
 - A header that you set wins over the one the library would send. With another `Content-Type`, PHP doesn't read a form as a form.
 - When the `Cookie` header and `cookies()` have the same name, the script gets the value of `cookies()`.
 

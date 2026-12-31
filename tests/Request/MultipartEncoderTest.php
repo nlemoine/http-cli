@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Tests\Request;
 
+use GuzzleHttp\Psr7\MimeType;
 use InvalidArgumentException;
 use n5s\HttpCli\Request\MultipartEncoder;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -61,13 +63,29 @@ final class MultipartEncoderTest extends TestCase
                 "Content-Disposition: form-data; name=\"u[name]\"\r\n\r\n",
             ],
         ];
-        yield 'file whose type is guessed from its content' => [
+        yield 'file whose type comes from its name, not from its contents' => [
             [[
                 'name' => 'f',
                 'contents' => $image,
-                'filename' => 'dir/a.txt',
+                'filename' => 'dir.png/a.b.TXT',
             ]],
-            ["Content-Disposition: form-data; name=\"f\"; filename=\"dir/a.txt\"\r\nContent-Type: image/png\r\n\r\n" . $image],
+            ["Content-Disposition: form-data; name=\"f\"; filename=\"dir.png/a.b.TXT\"\r\nContent-Type: text/plain\r\n\r\n" . $image],
+        ];
+        yield 'file with an unknown extension' => [
+            [[
+                'name' => 'f',
+                'contents' => $image,
+                'filename' => 'a.unknown',
+            ]],
+            ["Content-Disposition: form-data; name=\"f\"; filename=\"a.unknown\"\r\nContent-Type: application/octet-stream\r\n\r\n" . $image],
+        ];
+        yield 'file without an extension' => [
+            [[
+                'name' => 'f',
+                'contents' => 'text',
+                'filename' => 'png',
+            ]],
+            ["Content-Disposition: form-data; name=\"f\"; filename=\"png\"\r\nContent-Type: application/octet-stream\r\n\r\ntext"],
         ];
         yield 'file without a name' => [
             [[
@@ -75,7 +93,7 @@ final class MultipartEncoderTest extends TestCase
                 'contents' => 'text',
                 'filename' => '',
             ]],
-            ["Content-Disposition: form-data; name=\"f\"; filename=\"\"\r\nContent-Type: text/plain\r\n\r\ntext"],
+            ["Content-Disposition: form-data; name=\"f\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\ntext"],
         ];
         yield 'empty file' => [
             [[
@@ -83,7 +101,7 @@ final class MultipartEncoderTest extends TestCase
                 'contents' => '',
                 'filename' => 'a.txt',
             ]],
-            ["Content-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: application/octet-stream\r\n\r\n"],
+            ["Content-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n"],
         ];
         yield 'type given, whatever its case, and other headers' => [
             [[
@@ -129,6 +147,52 @@ final class MultipartEncoderTest extends TestCase
                 . "\r\nContent-Type: text/plain\r\n\r\ntext",
             ],
         ];
+    }
+
+    #[TestWith(['aac'])]
+    #[TestWith(['avi'])]
+    #[TestWith(['css'])]
+    #[TestWith(['csv'])]
+    #[TestWith(['docx'])]
+    #[TestWith(['epub'])]
+    #[TestWith(['flac'])]
+    #[TestWith(['gif'])]
+    #[TestWith(['gz'])]
+    #[TestWith(['heic'])]
+    #[TestWith(['heif'])]
+    #[TestWith(['html'])]
+    #[TestWith(['jpeg'])]
+    #[TestWith(['jpg'])]
+    #[TestWith(['js'])]
+    #[TestWith(['json'])]
+    #[TestWith(['m4v'])]
+    #[TestWith(['mkv'])]
+    #[TestWith(['mov'])]
+    #[TestWith(['mp3'])]
+    #[TestWith(['mp4'])]
+    #[TestWith(['mpeg'])]
+    #[TestWith(['mpg'])]
+    #[TestWith(['ods'])]
+    #[TestWith(['odt'])]
+    #[TestWith(['pdf'])]
+    #[TestWith(['png'])]
+    #[TestWith(['pptx'])]
+    #[TestWith(['svg'])]
+    #[TestWith(['txt'])]
+    #[TestWith(['webp'])]
+    #[TestWith(['xls'])]
+    #[TestWith(['xlsx'])]
+    #[TestWith(['xml'])]
+    #[TestWith(['zip'])]
+    public function testTheTypeOfAFileIsTheOneThatGuzzleSends(string $extension): void
+    {
+        [$body] = MultipartEncoder::encode([[
+            'name' => 'f',
+            'contents' => 'contents',
+            'filename' => 'a.' . $extension,
+        ]]);
+
+        $this->assertStringContainsString("\r\nContent-Type: " . MimeType::fromExtension($extension) . "\r\n\r\ncontents", (string) stream_get_contents($body));
     }
 
     public function testThePartsCanHaveKeys(): void
