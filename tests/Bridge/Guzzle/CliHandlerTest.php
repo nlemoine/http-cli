@@ -1601,7 +1601,14 @@ class CliHandlerTest extends AbstractHttpCliTestCase
             RequestOptions::PROGRESS => static fn () => throw $error,
         ]);
 
-        $this->assertInstanceOf(RequestException::class, $reason);
+        if (! class_exists(ResponseException::class)) {
+            // With Guzzle 7, cURL doesn't catch it
+            $this->assertSame($error, $reason);
+
+            return;
+        }
+
+        $this->assertInstanceOf(ResponseException::class, $reason);
         $this->assertSame('An error was encountered during the progress event', $reason->getMessage());
         $this->assertSame($error, $reason->getPrevious());
     }
