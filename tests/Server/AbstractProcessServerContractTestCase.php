@@ -558,14 +558,18 @@ abstract class AbstractProcessServerContractTestCase extends AbstractServerContr
     }
 
     /**
-     * Many hosts disable the first one, and some of them all the others.
+     * Many hosts disable the first one, and some of them the others.
      */
     #[TestWith(['proc_open'])]
     #[TestWith(['proc_get_status'])]
     #[TestWith(['proc_close'])]
     #[TestWith(['proc_terminate'])]
+    #[TestWith(['restore_error_handler'])]
+    #[TestWith(['set_error_handler'])]
+    #[TestWith(['stream_select'])]
     #[TestWith(['stream_socket_client'])]
-    public function testIsNotAvailableWithoutTheRightToStartAProcess(string $function): void
+    #[TestWith(['usleep'])]
+    public function testIsNotAvailableWithoutAFunctionItNeeds(string $function): void
     {
         $this->createTestFile('index', '');
 
@@ -581,7 +585,7 @@ abstract class AbstractProcessServerContractTestCase extends AbstractServerContr
             PHP
             , phpOptions: ['-d', 'disable_functions=' . $function])->getOutput();
 
-        $message = 'Could not start PHP: the function ' . $function . '() is disabled.';
+        $message = 'The server needs the function ' . $function . '(), which is disabled.';
         $this->assertSame("false\n" . $message . "\n" . $message, $output);
     }
 

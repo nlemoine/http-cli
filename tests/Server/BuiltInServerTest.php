@@ -640,7 +640,7 @@ final class BuiltInServerTest extends AbstractProcessServerContractTestCase
         $output = $this->runCaller(<<<'PHP'
             try {
                 $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
-            } catch (n5s\HttpCli\Exception\TransportException $e) {
+            } catch (n5s\HttpCli\Exception\ConnectException $e) {
                 echo $e->getMessage();
             }
             PHP

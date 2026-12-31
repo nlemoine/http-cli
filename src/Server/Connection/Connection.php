@@ -406,10 +406,6 @@ abstract class Connection
      */
     protected function connect(string $address): void
     {
-        if (! function_exists('stream_socket_client')) {
-            throw new ConnectException('Could not connect to PHP: the function stream_socket_client() is disabled.');
-        }
-
         $timeout = min(self::CONNECT_TIMEOUT, $this->options->timeout ?: INF, $this->options->idleTimeout ?? INF);
         // The default context could have options for the requests that the application sends elsewhere
         $socket = @stream_socket_client($address, $errorCode, $errorMessage, $timeout, STREAM_CLIENT_CONNECT, stream_context_create());
@@ -469,7 +465,8 @@ abstract class Connection
     {
         $copy = fopen('php://temp', 'w+');
 
-        if ($copy === false || stream_copy_to_stream($stream, $copy) === false) {
+        // Silenced: the exception says it
+        if ($copy === false || @stream_copy_to_stream($stream, $copy) === false) {
             throw new TransportException('Could not read the body of the request.');
         }
 

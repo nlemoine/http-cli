@@ -61,6 +61,7 @@ final class PhpFpmServer extends AbstractServer
      */
     public function checkAvailability(): void
     {
+        self::checkFunctions(...FastCgiConnection::FUNCTIONS);
         $connection = new FastCgiConnection(new Request('GET', '/'), [], new TransferOptions(timeout: self::CONNECT_TIMEOUT));
         $connection->open($this->address, mustListen: true);
         // To connect is not enough: another program can listen there
@@ -88,6 +89,7 @@ final class PhpFpmServer extends AbstractServer
      */
     public function start(Request $request, Script $script, string $documentRoot, array $serverParams, TransferOptions $options = new TransferOptions(), int $maxHostConnections = PHP_INT_MAX): Connection
     {
+        self::checkFunctions(...FastCgiConnection::FUNCTIONS);
         $params = ServerParams::toCgi($request, $script, $documentRoot, $serverParams);
         // With cgi.fix_pathinfo=0, PHP runs this file instead of the script
         unset($params['PATH_TRANSLATED']);

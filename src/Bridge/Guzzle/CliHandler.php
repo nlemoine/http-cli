@@ -112,19 +112,21 @@ final class CliHandler
             }
         }
 
-        if (! $isMoved) {
-            usleep((int) (1e6 * self::SELECT_TIMEOUT));
-        }
-
         foreach ($this->transfers as $id => [$transfer, $promise]) {
             // The callback of another one may have settled or canceled it
             if (isset($this->transfers[$id]) && $transfer->isTerminated()) {
                 unset($this->transfers[$id]);
                 self::settle($promise, $transfer);
+                $isMoved = true;
             }
         }
 
         P\Utils::queue()->run();
+
+        // Not when a request is over before it starts: it can be because this function is disabled
+        if (! $isMoved) {
+            usleep((int) (1e6 * self::SELECT_TIMEOUT));
+        }
     }
 
     private static function settle(Promise $promise, Transfer $transfer): void

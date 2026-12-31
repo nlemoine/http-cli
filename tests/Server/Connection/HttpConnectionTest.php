@@ -58,6 +58,40 @@ final class HttpConnectionTest extends TestCase
     }
 
     /**
+     * Without a notice of PHP next to it.
+     */
+    public function testABodyThatCanNotBeReadOnlyGivesAnException(): void
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'http-cli-test-');
+        $body = fopen($file, 'w');
+        $this->assertIsResource($body);
+        $messages = [];
+        // PHPUnit lowers it, because its own handler gets the notices
+        $errorReporting = error_reporting(E_ALL);
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            if ((error_reporting() & $level) !== 0) {
+                $messages[] = $message;
+            }
+
+            return true;
+        });
+
+        try {
+            new HttpConnection(new Request('POST', '/', [], $body), 'secret', new TransferOptions());
+            $this->fail('The body was accepted');
+        } catch (TransportException $e) {
+            $this->assertSame('Could not read the body of the request.', $e->getMessage());
+        } finally {
+            restore_error_handler();
+            error_reporting($errorReporting);
+            fclose($body);
+            unlink($file);
+        }
+
+        $this->assertSame([], $messages);
+    }
+
+    /**
      * @return iterable<string, array{0: Request, 1: string, 2: list<string>, 3?: string}>
      */
     public static function provideRequests(): iterable

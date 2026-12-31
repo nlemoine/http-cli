@@ -30,6 +30,11 @@ final class FastCgiConnection extends Connection
      */
     public const int MAX_STDERR_SIZE = 1024 * 1024;
 
+    /**
+     * What it takes to tell PHP that everything is sent. Some hosts disable it.
+     */
+    public const array FUNCTIONS = ['stream_socket_shutdown'];
+
     private const int VERSION = 1;
 
     private const int BEGIN_REQUEST = 1;

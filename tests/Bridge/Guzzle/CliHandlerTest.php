@@ -28,6 +28,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Symfony\Component\Process\Process;
 
 class CliHandlerTest extends AbstractHttpCliTestCase
 {
@@ -1661,6 +1662,27 @@ class CliHandlerTest extends AbstractHttpCliTestCase
             ini_set('zend.exception_ignore_args', $ignoreArgs);
             gc_enable();
         }
+    }
+
+    /**
+     * Some hosts disable a function that the server needs. The request is over before it starts: there is nothing to wait for.
+     */
+    public function testTellsWhichFunctionIsMissing(): void
+    {
+        $this->createTestFile('index', '');
+        $code = <<<'PHP'
+            require $argv[1];
+            $handler = new n5s\HttpCli\Bridge\Guzzle\CliHandler(new n5s\HttpCli\Client($argv[2]));
+            try {
+                $handler(new GuzzleHttp\Psr7\Request('GET', 'http://localhost/'))->wait();
+            } catch (GuzzleHttp\Exception\ConnectException $e) {
+                echo $e->getMessage();
+            }
+            PHP;
+        $process = new Process([PHP_BINARY, '-d', 'disable_functions=usleep', '-r', $code, dirname(__DIR__, 3) . '/vendor/autoload.php', $this->testDocumentRoot]);
+        $process->run();
+
+        $this->assertSame('The server needs the function usleep(), which is disabled.', $process->getOutput());
     }
 
     /**

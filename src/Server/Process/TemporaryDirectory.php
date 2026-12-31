@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace n5s\HttpCli\Server\Process;
 
 use FilesystemIterator;
-use n5s\HttpCli\Exception\TransportException;
+use n5s\HttpCli\Exception\ConnectException;
 use UnexpectedValueException;
 
 /**
@@ -31,24 +31,24 @@ final readonly class TemporaryDirectory
     }
 
     /**
-     * @throws TransportException
+     * @throws ConnectException PHP needs it to start
      */
     public function create(): void
     {
         if (! @mkdir($this->path, 0700)) {
-            throw new TransportException(sprintf('Could not create the directory "%s".', $this->path));
+            throw new ConnectException(sprintf('Could not create the directory "%s".', $this->path));
         }
     }
 
     /**
-     * @throws TransportException
+     * @throws ConnectException PHP needs the file before the request
      */
     public function write(string $name, string $contents): void
     {
         $file = $this->getPath($name);
 
         if (@file_put_contents($file, $contents) !== strlen($contents)) {
-            throw new TransportException(sprintf('Could not write the file "%s".', $file));
+            throw new ConnectException(sprintf('Could not write the file "%s".', $file));
         }
     }
 
