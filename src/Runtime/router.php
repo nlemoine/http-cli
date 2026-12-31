@@ -27,13 +27,20 @@ use n5s\HttpCli\Runtime\ArraySessionHandler;
     header('Content-Type: text/plain; charset=UTF-8');
     echo "The script left this file to the web server: enable StaticFiles to get it.\n";
 })(require (static function (): string {
+    // Without the URL, nothing tells whether the request has the secret: the script can't run
+    if (! isset($_SERVER['REQUEST_URI'])) {
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=UTF-8');
+        exit("The built-in server needs \"S\" in the variables_order setting of PHP.\n");
+    }
+
     $file = get_cfg_var('n5s_http_cli.context');
     // Silenced: without a valid value, nobody has the secret. A file that can't be read is for the log.
     $context = is_string($file) ? @unserialize((string) file_get_contents($file), [
         'allowed_classes' => false,
     ]) : null;
     $secret = is_array($context) && is_string($context['secret'] ?? null) ? $context['secret'] : '';
-    $segment = explode('/', (string) ($_SERVER['REQUEST_URI'] ?? ''), 3)[1] ?? '';
+    $segment = explode('/', $_SERVER['REQUEST_URI'], 3)[1] ?? '';
 
     // Any program of the machine can connect to the port
     if ($secret === '' || ! hash_equals($secret, $segment)) {
