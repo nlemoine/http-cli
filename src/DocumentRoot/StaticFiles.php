@@ -124,6 +124,7 @@ final readonly class StaticFiles
                 throw new InvalidArgumentException('PHP scripts are executed: "php" cannot be a static file extension.');
             }
 
+            self::checkContentType($extension, $contentType);
             $normalizedContentTypes[$extension] = $contentType;
         }
 
@@ -236,6 +237,20 @@ final readonly class StaticFiles
         }
 
         return $roots;
+    }
+
+    /**
+     * The types of an array are not checked when it is given.
+     */
+    private static function checkContentType(string $extension, mixed $contentType): void
+    {
+        if (! is_string($contentType)) {
+            throw new InvalidArgumentException(sprintf('The content type of "%s" must be a string, %s given.', $extension, get_debug_type($contentType)));
+        }
+
+        if (strpbrk($contentType, "\r\n\0") !== false) {
+            throw new InvalidArgumentException(sprintf('The content type of "%s" must not contain a CR, LF or NUL character.', $extension));
+        }
     }
 
     /**
