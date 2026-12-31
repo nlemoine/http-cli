@@ -225,6 +225,33 @@ final class PhpFpmServerTest extends AbstractServerContractTestCase
     }
 
     /**
+     * Nothing can be waited for with stream_select() in both cases.
+     */
+    #[TestWith([''])]
+    #[TestWith(['usleep'])]
+    #[RequiresPhpExtension('posix')]
+    public function testWorksWithManyOpenFiles(string $disabledFunctions): void
+    {
+        $this->createTestFile('index', '<?php usleep(100000); echo "ok";');
+
+        $output = $this->runCaller(<<<'PHP'
+            posix_setrlimit(POSIX_RLIMIT_NOFILE, 2048, 2048);
+            for ($files = []; count($files) < 1100;) {
+                $files[] = fopen('/dev/null', 'r');
+            }
+            echo json_encode($server->isAvailable()), ' ';
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), ['REQUEST_METHOD' => 'GET']);
+            while (! $connection->isClosed()) {
+                $server->select(1.0);
+            }
+            echo $connection->getContent();
+            PHP
+            , ['-d', 'disable_functions=' . $disabledFunctions])->getOutput();
+
+        $this->assertSame('true ok', $output);
+    }
+
+    /**
      * It is there, and a request waits for a worker. Another server would run the script as another user.
      */
     public function testIsAvailableWhenAllTheWorkersAreBusy(): void
