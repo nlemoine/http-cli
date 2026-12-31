@@ -54,6 +54,17 @@ final class RouterTest extends AbstractHttpCliTestCase
         yield 'absolute URL' => ['http://localhost/' . self::SECRET . '/'];
     }
 
+    /**
+     * PHP doesn't say which URL it has received then.
+     */
+    public function testTellsWhichSettingItNeeds(): void
+    {
+        $this->createTestFile('index', '<?php echo "script";');
+        $port = $this->start(['-d', 'variables_order=GPC']);
+
+        $this->assertSame([500, "The built-in server needs \"S\" in the variables_order setting of PHP.\n"], $this->request($port, '/' . self::SECRET . '/'));
+    }
+
     public function testAnswersWhileOthersAreConnected(): void
     {
         $this->createTestFile('index', '<?php echo "script";');
