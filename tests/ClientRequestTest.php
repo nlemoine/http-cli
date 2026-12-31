@@ -328,17 +328,18 @@ class ClientRequestTest extends AbstractHttpCliTestCase
         $this->assertSame('image/jpeg', $response->getContent());
     }
 
-    public function testFileUploadMimeTypeIsDetectedFromContents(): void
+    /**
+     * As browsers do.
+     */
+    public function testTheTypeOfAnUploadComesFromItsExtension(): void
     {
         $this->createTestFile('mime-upload', '<?php echo $_FILES["image"]["type"];');
 
-        // A PNG signature and IHDR chunk, without a Content-Type header
-        $png = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
         $options = (new RequestOptionsBuilder())
             ->multipart([
                 [
                     'name' => 'image',
-                    'contents' => $png,
+                    'contents' => 'not an image',
                     'filename' => 'pixel.png',
                 ],
             ])

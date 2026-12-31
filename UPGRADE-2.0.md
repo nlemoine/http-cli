@@ -123,6 +123,7 @@ The constructor has other parameters, in another order: `statusCode`, `headers`,
 - A request without a body has no `Content-Type` any more, a `POST` neither. A `body()` only has the one you give, it was `application/x-www-form-urlencoded` by default.
 - The arrays of `query()` are merged with the ones of the URL.
 - The limits of your ini apply: `upload_max_filesize`, `max_file_uploads`, `max_input_vars` and `post_max_size`. With PHP 8.6, a body above `post_max_size` gives a `413`. Use `phpOptions` to raise them.
+- The type of a file in `multipart()` comes from its extension, it was guessed from its contents. Give a `Content-Type` in the `headers` of the part to choose it.
 - A part with an empty `filename` is an upload without a file (`UPLOAD_ERR_NO_FILE`). A name that ends with a backslash or has a NUL character is refused.
 - `basicAuth()` wins over the user of the URL.
 - The URL and the headers can't be larger than 80 KB together.

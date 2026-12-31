@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace n5s\HttpCli\Request;
 
-use finfo;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -18,6 +17,71 @@ use RuntimeException;
  */
 final class MultipartEncoder
 {
+    /**
+     * Types of the files that a form usually sends, by extension: the ones of guzzlehttp/psr7, which the library doesn't
+     * need for anything else
+     */
+    private const array CONTENT_TYPES = [
+        // Documents
+        'css' => 'text/css',
+        'csv' => 'text/csv',
+        'doc' => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'epub' => 'application/epub+zip',
+        'htm' => 'text/html',
+        'html' => 'text/html',
+        'ics' => 'text/calendar',
+        'js' => 'text/javascript',
+        'json' => 'application/json',
+        'md' => 'text/markdown',
+        'odp' => 'application/vnd.oasis.opendocument.presentation',
+        'ods' => 'application/vnd.oasis.opendocument.spreadsheet',
+        'odt' => 'application/vnd.oasis.opendocument.text',
+        'pdf' => 'application/pdf',
+        'ppt' => 'application/vnd.ms-powerpoint',
+        'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'rtf' => 'text/rtf',
+        'txt' => 'text/plain',
+        'xls' => 'application/vnd.ms-excel',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'xml' => 'application/xml',
+        // Archives
+        '7z' => 'application/x-7z-compressed',
+        'gz' => 'application/gzip',
+        'rar' => 'application/vnd.rar',
+        'tar' => 'application/x-tar',
+        'zip' => 'application/zip',
+        // Images
+        'avif' => 'image/avif',
+        'bmp' => 'image/bmp',
+        'gif' => 'image/gif',
+        'heic' => 'image/heic',
+        'heif' => 'image/heif',
+        'ico' => 'image/vnd.microsoft.icon',
+        'jpeg' => 'image/jpeg',
+        'jpg' => 'image/jpeg',
+        'png' => 'image/png',
+        'svg' => 'image/svg+xml',
+        'tif' => 'image/tiff',
+        'tiff' => 'image/tiff',
+        'webp' => 'image/webp',
+        // Audio and video
+        'aac' => 'audio/aac',
+        'avi' => 'video/x-msvideo',
+        'flac' => 'audio/x-flac',
+        'm4a' => 'audio/mp4',
+        'm4v' => 'video/x-m4v',
+        'mkv' => 'video/matroska',
+        'mov' => 'video/quicktime',
+        'mp3' => 'audio/mpeg',
+        'mp4' => 'video/mp4',
+        'mpeg' => 'video/mpeg',
+        'mpg' => 'video/mpeg',
+        'ogg' => 'audio/ogg',
+        'wav' => 'audio/wav',
+        'webm' => 'video/webm',
+    ];
+
     /**
      * Encode the parts as a multipart/form-data body, in a stream so that a large file is not held twice in memory.
      *
@@ -111,7 +175,9 @@ final class MultipartEncoder
         }
 
         if (isset($part['filename'])) {
-            $lines['content-type'] ??= 'Content-Type: ' . self::guessMimeType($part['contents']);
+            // From the name, as the browsers, cURL and Guzzle do: the script sees what they would send
+            $extension = strtolower(pathinfo($part['filename'], PATHINFO_EXTENSION));
+            $lines['content-type'] ??= 'Content-Type: ' . (self::CONTENT_TYPES[$extension] ?? 'application/octet-stream');
         }
 
         return $lines;
@@ -129,13 +195,5 @@ final class MultipartEncoder
         }
 
         return str_replace(['"', "\r", "\n"], ['%22', '%0D', '%0A'], $name);
-    }
-
-    private static function guessMimeType(string $contents): string
-    {
-        $type = class_exists(finfo::class) ? (new finfo(FILEINFO_MIME_TYPE))->buffer($contents) : false;
-
-        // The second one is what finfo says of an empty file, it isn't a media type
-        return in_array($type, [false, 'application/x-empty'], true) ? 'application/octet-stream' : $type;
     }
 }
