@@ -938,6 +938,37 @@ final class PhpCgiServerMaxRequestsTest extends AbstractServerTestCase
         $this->assertSame([], self::getRunningIds([(int) $first, (int) $copy]));
     }
 
+    /**
+     * PHP can't wait for a file whose number is above FD_SETSIZE, which is 1024.
+     */
+    #[RequiresPhpExtension('posix')]
+    public function testAProcessIsKeptWithManyOpenFiles(): void
+    {
+        $this->createTestFile('index', self::PID);
+
+        $output = $this->runCallerWithProcesses(<<<'PHP'
+            posix_setrlimit(POSIX_RLIMIT_NOFILE, 2048, 2048);
+            for ($files = []; count($files) < 1100;) {
+                $files[] = fopen('/dev/null', 'r');
+            }
+            for ($i = 0; $i < 2; $i++) {
+                $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), [], new n5s\HttpCli\Request\TransferOptions(timeout: 10.0));
+                while (! $connection->isClosed()) {
+                    $server->select(1.0);
+                }
+                echo $connection->getContent();
+            }
+            PHP
+            , [
+                // Its control socket has the same limit: it aborts php-cgi
+                'XDEBUG_MODE' => 'off',
+            ]);
+
+        $ids = explode(' ', trim($output));
+        $this->assertCount(2, $ids, $output);
+        $this->assertSame($ids[0], $ids[1]);
+    }
+
     protected function createServer(array $phpOptions = [], array $env = [], int $maxRequests = 0): ServerInterface
     {
         return self::createServerOf(PhpCgiServer::class, $phpOptions, $env, maxRequests: $maxRequests);

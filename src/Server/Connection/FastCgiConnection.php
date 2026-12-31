@@ -181,14 +181,17 @@ final class FastCgiConnection extends Connection
             return false;
         }
 
-        $read = [$socket];
-        $write = $except = null;
+        // Not stream_select(), which can't wait for this socket when the current process has more than a thousand open files
+        stream_set_blocking($socket, true);
+        stream_set_timeout($socket, self::ANSWER_TIMEOUT);
+        $answer = @fread($socket, self::HEADER_SIZE);
+        stream_set_blocking($socket, false);
 
-        if (@stream_select($read, $write, $except, self::ANSWER_TIMEOUT) !== 1) {
+        if (stream_get_meta_data($socket)['timed_out']) {
             return null;
         }
 
-        return @fread($socket, self::HEADER_SIZE) === self::createRecord(self::GET_VALUES_RESULT, '', 0);
+        return $answer === self::createRecord(self::GET_VALUES_RESULT, '', 0);
     }
 
     /**

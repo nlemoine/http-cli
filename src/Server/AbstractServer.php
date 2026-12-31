@@ -131,7 +131,7 @@ abstract class AbstractServer implements ServerInterface
 
         if ($read === []) {
             if ($this->requests !== []) {
-                usleep($wait);
+                self::pause($wait);
             }
 
             return;
@@ -139,8 +139,11 @@ abstract class AbstractServer implements ServerInterface
 
         $except = null;
 
-        // Silenced: a signal received by the current process interrupts it
-        @stream_select($read, $write, $except, 0, $wait);
+        // Silenced: a signal received by the current process interrupts it. It also fails, and at once, when a socket has a
+        // number above FD_SETSIZE: the current process has more than a thousand open files.
+        if (@stream_select($read, $write, $except, 0, $wait) === false) {
+            self::pause($wait);
+        }
     }
 
     /**
@@ -346,6 +349,16 @@ abstract class AbstractServer implements ServerInterface
             }
 
             $this->close($id, $e);
+        }
+    }
+
+    /**
+     * Some hosts disable this function. The processor is used while it waits then, but the request ends as well.
+     */
+    private static function pause(int $microseconds): void
+    {
+        if (function_exists('usleep')) {
+            usleep($microseconds);
         }
     }
 

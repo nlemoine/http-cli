@@ -63,6 +63,37 @@ final class PhpCgiServerTest extends AbstractProcessServerContractTestCase
     }
 
     /**
+     * PHP can't wait for a file whose number is above FD_SETSIZE, which is 1024. The built-in server can't answer then.
+     */
+    #[RequiresPhpExtension('posix')]
+    public function testDoesNotUseTheProcessorWhileItWaitsWithManyOpenFiles(): void
+    {
+        $this->createTestFile('index', '<?php usleep(1000000); echo "ok";');
+
+        $output = $this->runCaller(<<<'PHP'
+            posix_setrlimit(POSIX_RLIMIT_NOFILE, 2048, 2048);
+            for ($files = []; count($files) < 1100;) {
+                $files[] = fopen('/dev/null', 'r');
+            }
+            $getTime = static function (): float {
+                $usage = getrusage();
+                return $usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec'] + ($usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec']) / 1e6;
+            };
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
+            for ($start = $getTime(); ! $connection->isClosed();) {
+                $server->select(1.0);
+            }
+            echo $connection->getContent(), ' ', $getTime() - $start < 0.5 ? 'idle' : 'busy';
+            PHP
+            , [
+                // Its control socket has the same limit: it aborts php-cgi
+                'XDEBUG_MODE' => 'off',
+            ])->getOutput();
+
+        $this->assertSame('ok idle', $output);
+    }
+
+    /**
      * php-cgi ends by itself only when the script does, whatever signal asks for it.
      */
     public function testKillsASleepingScriptAtOnce(): void
