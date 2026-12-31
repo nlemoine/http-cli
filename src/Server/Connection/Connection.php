@@ -69,6 +69,11 @@ abstract class Connection
     private string $errorOutput = '';
 
     /**
+     * Why the response is not the one of the script, empty when it is
+     */
+    private string $interruption = '';
+
+    /**
      * @var array<mixed>|null
      */
     private ?array $session = null;
@@ -284,14 +289,17 @@ abstract class Connection
     /**
      * End a response that nothing completes: the process of the script has died. A web server answers with an error too.
      *
+     * @param int|null $exitCode The one of this process, when it is known
      * @throws TransportException When a part of the response is there. The callbacks can throw anything.
      */
-    public function interrupt(): void
+    public function interrupt(?int $exitCode = null): void
     {
         if ($this->isStarted()) {
             throw new TransportException('PHP ended in the middle of the response.');
         }
 
+        // The response has nothing else to tell why
+        $this->interruption = 'PHP ended before it sent a response' . ($exitCode === null ? '' : ', with the exit code ' . $exitCode) . ".\n";
         $this->receive("HTTP/1.1 500 Internal Server Error\r\n\r\n");
     }
 
@@ -305,12 +313,19 @@ abstract class Connection
         $this->disconnect();
         $this->body = $this->buffer = '';
         $this->errorOutput = $errorOutput;
+
+        if ($this->interruption !== '') {
+            $this->errorOutput .= ($errorOutput === '' || str_ends_with($errorOutput, "\n") ? '' : "\n") . $this->interruption;
+            // A callback that gives up the request, then throws, closes it twice
+            $this->interruption = '';
+        }
+
         $this->session = $session;
         $this->exception = $exception;
         $this->isClosed = true;
 
         if ($exception instanceof TransportException) {
-            $exception->setErrorOutput($errorOutput);
+            $exception->setErrorOutput($this->errorOutput);
         }
     }
 
@@ -364,7 +379,8 @@ abstract class Connection
     }
 
     /**
-     * What PHP and the script wrote to the error output. A request that failed has one too.
+     * What PHP and the script wrote to the error output, and whether PHP has ended without a response. A request that
+     * failed has one too.
      */
     public function getErrorOutput(): string
     {

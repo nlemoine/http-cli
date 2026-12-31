@@ -136,11 +136,36 @@ abstract class AbstractProcessServerContractTestCase extends AbstractServerContr
         $this->assertSame('Internal Server Error', $connection->getReasonPhrase());
         $this->assertSame([], $connection->getHeaders());
         $this->assertSame('', $connection->getContent());
-        $this->assertSame('last words', $connection->getErrorOutput());
+        // The exit code of a process that SIGKILL ends
+        $this->assertSame("last words\nPHP ended before it sent a response, with the exit code 137.\n", $connection->getErrorOutput());
         $this->assertSame([
             'a' => 1,
         ], $connection->getSession());
         $this->assertSame([[500, []]], $calls);
+    }
+
+    /**
+     * Nobody else can know the exit code then.
+     */
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testAnswersForAServerWhoseEndIsReadByTheCaller(): void
+    {
+        $this->createTestFile('index', '<?php posix_kill(getmypid(), 9);');
+
+        $output = $this->runCaller(<<<'PHP'
+            pcntl_async_signals(true);
+            pcntl_signal(SIGCHLD, static function (): void {
+                while (pcntl_waitpid(-1, $status, WNOHANG) > 0);
+            });
+            $connection = $server->start(new n5s\HttpCli\Request\Request('GET', '/'), $script, dirname($script->realPath), []);
+            while (! $connection->isClosed()) {
+                $server->select(1.0);
+            }
+            echo $connection->getStatusCode(), ' ', $connection->getErrorOutput();
+            PHP)->getOutput();
+
+        $this->assertSame("500 PHP ended before it sent a response.\n", $output);
     }
 
     #[DataProvider('provideFatalErrors')]

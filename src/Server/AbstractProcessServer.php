@@ -427,7 +427,7 @@ abstract class AbstractProcessServer extends AbstractServer
      */
     private function end(Connection $connection, ServerProcess $process): bool
     {
-        // An exit code would not tell more: on Windows, there is none but the one of a process that was stopped
+        // An exit code would not tell it: on Windows, there is none but the one of a process that was stopped
         $isComplete = $this->isResponseSent($connection, $process);
 
         if ($process->isRunning()) {
@@ -448,7 +448,7 @@ abstract class AbstractProcessServer extends AbstractServer
         if ($isComplete) {
             $this->finish($connection, $process);
         } else {
-            $connection->interrupt();
+            $connection->interrupt($process->getExitCode());
         }
 
         return true;
