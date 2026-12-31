@@ -1101,20 +1101,29 @@ class CliHandlerTest extends AbstractHttpCliTestCase
     }
 
     // Protocol Version Tests
-    public function testRejectsUnsupportedProtocolVersion(): void
+    #[TestWith(['2'])]
+    #[TestWith(['2.0'])]
+    #[TestWith(['3'])]
+    #[TestWith(['3.0'])]
+    public function testAnswersInHttp11ToALaterVersion(string $version): void
     {
-        $this->createTestFile('proto', '<?php echo "OK";');
-        $handler = $this->createHandler('proto.php');
+        $this->createTestFile('index', '<?php echo $_SERVER["SERVER_PROTOCOL"];');
 
-        // Create a request with HTTP/2.0
-        $request = new Request('GET', 'http://localhost/proto.php');
-        $request = $request->withProtocolVersion('2.0');
+        // What cURL does with a server that has no other version
+        $response = $this->createHandler()(new Request('GET', 'http://localhost/', version: $version), [])->wait();
+
+        $this->assertSame(['1.1', 'HTTP/1.1'], [$response->getProtocolVersion(), (string) $response->getBody()]);
+    }
+
+    public function testRejectsAVersionThatDoesNotExist(): void
+    {
+        $handler = $this->createHandler();
 
         try {
-            ($handler)($request, []);
+            ($handler)(new Request('GET', 'http://localhost/', version: '4.0'), []);
             $this->fail('An unsupported protocol version should throw');
         } catch (RequestException $e) {
-            $this->assertSame('HTTP/2.0 is not supported by the CLI handler.', $e->getMessage());
+            $this->assertSame('HTTP/4.0 is not supported by the CLI handler.', $e->getMessage());
             // Not a network failure, so retry deciders do not retry it
             $this->assertNotInstanceOf(NetworkExceptionInterface::class, $e);
         }

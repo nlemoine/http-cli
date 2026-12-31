@@ -447,7 +447,7 @@ final class CliHandlerConcurrencyTest extends AbstractHttpCliTestCase
 
         $this->assertSame('OK', self::getBody($this->client->get('/?wait[]=called')));
         $this->expectException(RequestException::class);
-        $this->expectExceptionMessage('A callback can not wait for the response of its own request.');
+        $this->expectExceptionMessage('A callback can not wait for a request whose callback is running, such as its own.');
         $promise->wait();
     }
 

@@ -551,7 +551,7 @@ Keep `allowedRoots` as narrow as you can: a symbolic link placed in the document
 | `allow_redirects` | ✅ |
 | `http_errors` | ✅ |
 | `decode_content` | ✅ `gzip` and `deflate` |
-| `version` | ✅ `1.0` and `1.1`, the script always gets `HTTP/1.1` |
+| `version` | ✅ `1.0`, `1.1`, `2.0` and `3.0`, the request and the response are in `HTTP/1.1` whatever it is. The cURL handler of Guzzle 7 can refuse `3.0` |
 | `sink` | ✅ written while the script runs, left as it is when the response can't have a body (`HEAD`, `204`, `304`) |
 | `stream` | ✅ but the promise resolves when the whole body is there |
 | `on_headers` | ✅ (callback) |
