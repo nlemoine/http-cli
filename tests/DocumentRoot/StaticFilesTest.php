@@ -550,6 +550,35 @@ final class StaticFilesTest extends AbstractHttpCliTestCase
         ]];
     }
 
+    /**
+     * The types of an array are not checked when it is given.
+     */
+    #[DataProvider('invalidContentTypeValuesProvider')]
+    public function testContentTypeThatCanNotBeAHeaderThrows(mixed $contentType, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        // @phpstan-ignore argument.type (the type is not checked at runtime)
+        new StaticFiles(contentTypes: [
+            'txt' => $contentType,
+        ]);
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string}>
+     */
+    public static function invalidContentTypeValuesProvider(): iterable
+    {
+        yield 'an integer' => [5, 'The content type of "txt" must be a string, int given.'];
+        yield 'an array' => [['text/plain'], 'The content type of "txt" must be a string, array given.'];
+        yield 'null' => [null, 'The content type of "txt" must be a string, null given.'];
+
+        foreach (["\r", "\n", "\0"] as $character) {
+            yield 'the character ' . ord($character) => ['text/plain' . $character . 'X-A: 1', 'The content type of "txt" must not contain a CR, LF or NUL character.'];
+        }
+    }
+
     #[DataProvider('extensionsWithADotProvider')]
     public function testContentTypeExtensionWithADotThrows(string $extension, string $normalizedExtension): void
     {
